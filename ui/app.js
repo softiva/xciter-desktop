@@ -102,54 +102,63 @@ async function glow(track) {
 }
 
 function show(page) {
+  const changed = ui.page !== page;
   ui.page = page;
   document.querySelectorAll('#rail button').forEach((b) => { const on = b.dataset.page === page; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   render();
+  // A new page eases in; the same page drawn again (a toggle, a sync) does not.
+  if (changed) { const p = $('#page'); p.classList.remove('enter'); void p.offsetWidth; p.classList.add('enter'); }
 }
 
 function render() { ({ playing: renderPlaying, library: renderLibrary, playlists: renderPlaylists, sound: renderSound, settings: renderSettings })[ui.page](); watchArt(); api('set_meter', { wanted: ui.page === 'playing' }); }
 
 /** The effects that are doing something, with their amounts. */
+/**
+ * How far Headroom is lowering the sound now, in dB: the loudest boost of the curve (treble bands from 4 kHz get 2 dB more, for the peaks
+ * resampling rebuilds) plus a half dB of safety. 0 when it does nothing: off, equalizer off, or Audiophile. The same rule as `EqCurve.headroom`
+ * on the phones and `dsp::headroom` in the core.
+ */
+function headroomDb(snd) {
+  if (!snd || snd.audiophile || !snd.eq_on || !snd.headroom || !ui.constants) return 0;
+  const f = ui.constants.frequencies;
+  return Math.max(...snd.curve.map((gain, band) => gain + (f[band] >= 4000 ? 2 : 0))) + 0.5;
+}
+
 function heardWords() {
   const snd = ui.sound || {};
-  if (ui.comparing) return 'Hearing the original, at the same loudness';
-  if (!snd.effects_on) return 'All effects are off';
+  if (snd.audiophile) return 'Audiophile: original audio only';
+  const headroom = headroomDb(snd) > 0 ? `Headroom −${headroomDb(snd).toFixed(1)} dB` : '';
+  if (!snd.effects_on) return headroom ? `All effects are off · ${headroom}` : 'All effects are off';
   const on = [];
   if (snd.exciter_on && snd.amount > 0) on.push(`Exciter ${Math.round(snd.amount * 100)}%`);
   if (snd.bass_on && snd.bass_db > 0) on.push(`Bass ${Math.round(snd.bass_db * 10)}%`);
   if (snd.crystal > 0) on.push(`Crystalizer ${Math.round(snd.crystal * 100)}%`);
   if (snd.even > 0) on.push(`Even out ${Math.round(snd.even * 100)}%`);
+  if (headroom) on.push(headroom);
   return on.length ? on.join(' · ') : 'No effects chosen';
 }
 
 /** Under the meter: what is shaping the sound, and the few things chosen while listening. The amounts are set on the Sound page. */
 function soundChips() {
   const snd = ui.sound || {};
-  const chip = (id, on, words, label) => `<button class="chip toggle ${on ? 'on' : ''}" id="${id}" aria-pressed="${!!on}" aria-label="${esc(label || words)}">${esc(words)}</button>`;
+  // With Audiophile on the sound settings are kept but not heard, so they rest, dimmed and out of reach, until it is turned off.
+  const rest = !!snd.audiophile, off = rest ? ' rest' : '', dis = rest ? ' disabled' : '';
+  const chip = (id, on, words, label, resting) => `<button class="chip toggle ${on ? 'on' : ''}${resting ? ' rest' : ''}" id="${id}" aria-pressed="${!!on}" aria-label="${esc(label || words)}"${resting ? ' disabled' : ''}>${esc(words)}</button>`;
   const options = (list, chosen) => list.map(([value, name]) => `<option value="${esc(value)}" ${chosen === value ? 'selected' : ''}>${esc(name)}</option>`).join('');
   // "sound", so a Custom profile and a Custom equalizer curve side by side are not two identical lists.
-  const profile = `<span class="pick solo ${snd.effects_on ? 'on' : ''}"><select id="profileChip" aria-label="Sound profile">${options([['gentle', 'Gentle sound'], ['signature', 'Signature sound'], ['bold', 'Bold sound'], ['custom', 'Custom sound']], snd.profile)}</select></span>`;
+  const profile = `<span class="pick solo ${snd.effects_on ? 'on' : ''}${off}"><select id="profileChip" aria-label="Sound profile"${dis}>${options([['gentle', 'Gentle sound'], ['signature', 'Signature sound'], ['bold', 'Bold sound'], ['custom', 'Custom sound']], snd.profile)}</select></span>`;
   // The equalizer: its switch, and beside it the preset in use, which is a list to choose another from.
   const presets = [...((ui.constants || {}).presets || []), 'Custom'].map((p) => [p, presetLabel(p)]);
-  const equalizer = `<span class="joined">${chip('eqSwitch', snd.eq_on, 'EQ', 'Equalizer on or off')}<span class="pick ${snd.eq_on ? 'on' : ''}"><select id="presetChip" aria-label="Equalizer preset">${options(presets, snd.preset)}</select></span></span>`;
+  const equalizer = `<span class="joined">${chip('eqSwitch', snd.eq_on, 'EQ', 'Equalizer on or off', rest)}<span class="pick ${snd.eq_on ? 'on' : ''}${off}"><select id="presetChip" aria-label="Equalizer preset"${dis}>${options(presets, snd.preset)}</select></span></span>`;
   return `<button class="heard" id="heard" title="Open the Sound page"><span id="heardText">${esc(heardWords())}</span><span aria-hidden="true">›</span></button>`
     + `<div class="chiprow">${profile}<span class="spacer"></span>${equalizer}</div>`
-    + '<div class="chiprow">' + chip('effectsP', snd.effects_on, snd.effects_on ? 'Effects on' : 'Effects off', 'All effects on or off')
+    + '<div class="chiprow">' + chip('effectsP', snd.effects_on, snd.effects_on ? 'Effects on' : 'Effects off', 'All effects on or off', rest)
+    + chip('headroomP', snd.headroom, snd.headroom ? 'Headroom on' : 'Headroom off', 'Headroom on or off', rest)
     + '<span class="spacer"></span>'
-    + chip('compare', ui.comparing, ui.comparing ? 'Original' : 'Hold to compare', 'Compare with the original') + '</div>';
+    // Only the original audio plays; everything else is kept, not heard.
+    + chip('audiophileP', snd.audiophile, snd.audiophile ? 'Audiophile on' : 'Audiophile off', 'Audiophile, only the original audio, on or off') + '</div>';
 }
 
-/** The original plays while Compare is held. Only the chip is redrawn, so the finger is not left on a button that has gone. */
-function setCompare(on) {
-  if (!!ui.comparing === on) return;
-  ui.comparing = on;
-  api('compare', { on });
-  const chip = $('#compare');
-  if (chip) { chip.classList.toggle('on', on); chip.setAttribute('aria-pressed', on); chip.textContent = on ? 'Original' : 'Hold to compare'; }
-  const heard = $('#heardText'); if (heard) heard.textContent = heardWords();
-}
-
-/** After a switch or a preset only the chips are redrawn: redrawing the page would make the cover, its glow and Up next jump. */
 function redrawSoundChips() {
   const chips = $('#spectrumCard .chips'); if (!chips) return;
   const focused = document.activeElement && chips.contains(document.activeElement) ? document.activeElement.id : null;
@@ -161,15 +170,13 @@ function wireSoundChips() {
   const flip = (patch) => setSound(patch).then(redrawSoundChips);
   $('#effectsP').onclick = () => flip({ effects_on: !ui.sound.effects_on });
   $('#eqSwitch').onclick = () => flip({ eq_on: !ui.sound.eq_on });
+  $('#headroomP').onclick = () => flip({ headroom: !ui.sound.headroom });
   $('#heard').onclick = () => show('sound');
   // Choosing a profile means wanting to hear it, so it also switches the effects on.
   $('#profileChip').onchange = async (e) => { ui.sound = await api('sound_profile', { name: e.target.value }); if (!ui.sound.effects_on) await setSound({ effects_on: true }); redrawSoundChips(); };
   // Choosing a preset means wanting to hear it, so it also switches the equalizer on.
   $('#presetChip').onchange = async (e) => { ui.sound = await api('sound_preset', { name: e.target.value }); if (!ui.sound.eq_on) await setSound({ eq_on: true }); redrawSoundChips(); };
-  const compare = $('#compare');
-  compare.onpointerdown = (e) => { if (e.button === 0) setCompare(true); };
-  // From the keyboard there is no holding, so there it switches over and back.
-  compare.onclick = (e) => { if (e.detail === 0) setCompare(!ui.comparing); };
+  $('#audiophileP').onclick = () => flip({ audiophile: !ui.sound.audiophile });
 }
 
 function renderPlaying() {
@@ -503,6 +510,11 @@ function proCard() {
   return `<div class="card pro">
     <div class="row-between"><span class="label">Xciter Pro</span><span class="chip soft">Free</span></div>
     <div class="lead">Buy Xciter Pro once in the Android or iPhone app, then enter its license key here. Pro removes ads on mobile and lets your other devices find this computer and play its music.</div>
+    <div class="gives"><span class="label">What Pro gives</span>
+      <div><strong>Your other devices</strong><div class="count">Your phones find this computer on the network and play its music.</div></div>
+      <div><strong>No ads on mobile, and Speed sound</strong><div class="count">Pro removes the banner on Android and iPhone and adds Speed sound there.</div></div>
+      <div><strong>One license, every device</strong><div class="count">Buy Pro once in the Android or iPhone app; its license key unlocks it here, on up to ${l.limit || 4} devices. Everything that shapes your sound stays free.</div></div>
+    </div>
     <div class="entry"><input id="keyBox" value="${esc(ui.keyDraft)}" placeholder="XCIT-XXXX-XXXX-XXXX-XXXX" maxlength="24" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="License key"><button class="button" id="unlock" ${ui.licenseBusy || !keyComplete(ui.keyDraft) ? 'disabled' : ''}>${ui.licenseBusy ? 'Checking…' : 'Unlock Pro'}</button></div>
     ${ui.licenseMessage ? `<div class="bad" role="alert">${esc(ui.licenseMessage)}</div>` : ''}
   </div>`;
@@ -613,11 +625,12 @@ function renderSettings() {
         <span class="label">About</span>
         <div style="margin-top:8px">Xciter ${esc(ui.constants.version)}, by Softiva</div>
         <div class="count" style="margin-top:4px">Xciter collects nothing about you or your music. If you use a Pro license key, the license server keeps a random device id, this computer's name and platform, and dates, and nothing else: no email, no name, no payment details.</div>
-        <div class="count" style="margin-top:8px"><button class="button quiet" data-web="privacy">Privacy policy</button> <button class="button quiet" data-web="terms">Terms of use</button> <button class="button quiet" data-web="support">Support</button></div>
+        <div class="count" style="margin-top:8px"><button class="button quiet" data-web="privacy">Privacy policy</button> <button class="button quiet" data-web="terms">Terms of use</button> <button class="button quiet" data-web="support">Support</button> <button class="button quiet" id="tourAgain">Show the tour again</button></div>
       </div>
     </div>`;
   fillRange($('#xf')); fillRange($('#m'));
   page.querySelectorAll('[data-web]').forEach((b) => b.onclick = () => openWeb(b.dataset.web));
+  $('#tourAgain').onclick = startTour;
   page.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setSound({ appearance: b.dataset.theme }).then(() => { applyTheme(); renderSettings(); }));
   page.querySelectorAll('[data-level]').forEach((b) => b.onclick = () => setSound({ levelling: b.dataset.level }).then(renderSettings));
   $('#xfP').onclick = () => setSound({ crossfade_on: !s.crossfade_on }).then(renderSettings);
@@ -745,8 +758,8 @@ function idleProfile() {
     for (let i = 1; i < f.length; i++) if (hz <= f[i]) return s.curve[i - 1] + (Math.log(hz / f[i - 1]) / Math.log(f[i] / f[i - 1])) * (s.curve[i] - s.curve[i - 1]);
     return s.curve[f.length - 1];
   };
-  // While comparing, it shows the plain original instead.
-  const plain = !!ui.comparing, exciter = s.effects_on && s.exciter_on && !plain ? s.amount : 0, bass = s.effects_on && s.bass_on && !plain ? s.bass_db : 0;
+  // With Audiophile on, it shows the plain original.
+  const plain = !!s.audiophile, exciter = s.effects_on && s.exciter_on && !plain ? s.amount : 0, bass = s.effects_on && s.bass_on && !plain ? s.bass_db : 0;
   for (let bar = 0; bar < 34; bar++) {
     const hz = 40 * Math.pow(500, (bar + 0.5) / 34);
     dry.push(Math.max(0.2, Math.min(0.72, 0.46 + (s.eq_on && !plain ? (curveAt(hz) / 6) * 0.12 : 0))));
@@ -761,7 +774,7 @@ function idleProfile() {
 // Each bar has a "top hat": a cap that jumps up to the bar's peak (the music plus what was added), rests there 450 ms,
 // then falls with gravity (accelerating, 2.4 heights per second squared) until it meets the bar again.
 const caps = { value: new Array(34).fill(0), speed: new Array(34).fill(0), hold: new Array(34).fill(0) };
-const CAP_HOLD_MS = 640, CAP_GRAVITY = 1.7, CAP_ROOM = 9;
+const CAP_HOLD_MS = 640, CAP_GRAVITY = 1.7, CAP_ROOM = 9, HEADROOM_EMPHASIS = 3;
 // A bar rises toward the music with this time constant (seconds) and falls this much of its height per second: calm, not twitchy.
 const BAR_RISE = 0.035, BAR_FALL = 1.5;
 const follow = (now, target, dt) => (target > now ? now + (target - now) * (1 - Math.exp(-dt / BAR_RISE)) : Math.max(target, now - BAR_FALL * dt));
@@ -790,8 +803,13 @@ function spectrumFrame(now) {
     ctx.fill();
   };
   ctx.fillStyle = floor; ctx.fillRect(0, h - 1, w, 1);
+  // Headroom, drawn: everything sits lower by this many times the real amount (a dB is only 1/72 of the height, so the real drop would not
+  // be seen), under a dotted line that marks the loudest the sound can be (0 dB). The true number is in the words under the bars.
+  const drop = headroomDb(ui.sound) * HEADROOM_EMPHASIS / 72;
+  ctx.save(); ctx.setLineDash([3, 4]); ctx.lineWidth = 1; ctx.strokeStyle = rgba(text, .42);
+  ctx.beginPath(); ctx.moveTo(0, 4.5); ctx.lineTo(w, 4.5); ctx.stroke(); ctx.restore();
   for (let i = 0; i < n; i++) {
-    bars.dry[i] = follow(bars.dry[i], levels ? levels[0][i] * 0.72 * zoom : idle ? idle[0][i] : 0, dt);
+    bars.dry[i] = follow(bars.dry[i], Math.max(0, (levels ? levels[0][i] * 0.72 * zoom : idle ? idle[0][i] : 0) - drop), dt);
     bars.wet[i] = follow(bars.wet[i], levels ? levels[1][i] * 0.75 * zoom : idle ? idle[1][i] : 0, dt);
     const x = i * (bar + gap), dryH = Math.max(1.5, Math.min(1, bars.dry[i]) * area), wetH = Math.max(0, Math.min(1 - bars.dry[i], bars.wet[i]) * area);
     // The music in graphite, what Xciter adds stacked on top in champagne.
@@ -931,6 +949,12 @@ async function syncLibrary(manual = false) {
     const next = await api('refresh_library');
     const before = JSON.stringify(ui.songs), after = JSON.stringify(next);
     ui.songs = next; ui.lastScan = new Date();
+    // A phone that unpaired itself leaves the list without anything being clicked here.
+    if (ui.page === 'settings' && $('#overlay').hidden) {
+      const share = JSON.stringify(ui.share);
+      await loadShare();
+      if (share !== JSON.stringify(ui.share)) renderSettings();
+    }
     if (before !== after) { ui.suggestions = await api('suggestions'); render(); }
     else if (manual && ui.page === 'settings') renderSettings();
   } finally { ui.scanning = false; }
@@ -941,6 +965,16 @@ function hostName(t) {
   const found = ui.devices.paired.find((d) => d.id === id);
   return found ? found.name : 'another device';
 }
+/** What the card says while no other device is in sight: that it is looking, that nothing answered (and what to check), or that it cannot look. */
+function discoveryWords(status) {
+  switch (status) {
+    case 'looking': return 'Looking for your other devices on this network…';
+    case 'nothing': return 'No other device found yet. Both need to be on the same network, with Xciter open on the other one and Share with my devices turned on. Some guest and office networks stop devices from seeing each other.';
+    case 'trouble': return 'Could not look for devices on this network. Trying again…';
+    default: return 'Not looking right now.';
+  }
+}
+
 function devicesCard() {
   const d = ui.devices;
   if (d.locked) return `<div class="row-between"><span class="label">Other devices</span><span class="chip soft">Needs Pro</span></div><div class="count" style="margin-top:6px">With Xciter Pro this computer can find your other computers and play their music. Enter your license key above to turn it on.</div>`;
@@ -949,7 +983,7 @@ function devicesCard() {
   return `<div class="row-between"><span class="label">Other devices</span></div>
     <div class="count" style="margin-top:6px">Music from computers you pair appears in your Library while they are on this network.</div>
     <div class="count" style="margin-top:4px">A song you play from another computer is copied here first and kept for a while${d.cacheBytes ? ` (${(d.cacheBytes / 1048576).toFixed(d.cacheBytes < 104857600 ? 1 : 0)} MB now)` : ''}.${d.cacheBytes ? ' <button class="text-action" id="clearCopies">Delete the copies</button>' : ''}</div>
-    <div style="margin-top:6px">${paired}${nearby}${!paired && !nearby ? `<div class="count">${d.running ? 'Looking for Xciter on this network. On the other computer, open Xciter and turn on Share with my devices.' : 'Not looking right now.'}</div>` : ''}</div>`;
+    <div style="margin-top:6px">${paired}${nearby}${!paired && !nearby ? `<div class="count" role="status">${discoveryWords(d.status)}</div>` : ''}</div>`;
 }
 function wireDevices(root) {
   root.querySelectorAll('[data-pairwith]').forEach((b) => b.onclick = () => api('devices_pair', { id: b.dataset.pairwith }));
@@ -992,11 +1026,9 @@ function pairRequest(request) {
 // ---- Start -------------------------------------------------------------------------------------
 document.querySelectorAll('#rail button').forEach((b) => b.onclick = () => show(b.dataset.page));
 document.addEventListener('click', (e) => { if (!e.target.closest('.menu')) closeMenu(); });
-// A held Compare lets go with the pointer, wherever that happens (the button may have been redrawn meanwhile).
-for (const end of ['pointerup', 'pointercancel', 'blur']) addEventListener(end, () => { if (ui.comparing) setCompare(false); });
 document.addEventListener('keydown', (e) => {
   const typing = e.target.matches('input:not([type=range])');
-  if (e.key === 'Escape') { closeMenu(); closeDialog(); }
+  if (e.key === 'Escape') { closeMenu(); if (tour) endTour(); else closeDialog(); }
   if (typing) return;
   if (e.code === 'KeyM' && e.shiftKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); setMini(!ui.mini); return; }
   if (e.code === 'Space' && !e.target.matches('button')) { e.preventDefault(); api('toggle').then(refreshState); }
@@ -1006,6 +1038,131 @@ document.addEventListener('keydown', (e) => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (ui.page === 'sound') drawEq(); });
 addEventListener('resize', () => { if (ui.page === 'sound') drawEq(); });
 
+
+// A page drawn again (a switch flipped, a library sync) keeps the place the person had scrolled to; a different page starts at the top.
+const keepsScroll = (draw) => (...args) => {
+  const page = $('#page'), top = page.scrollTop, same = page.dataset.drawn === ui.page;
+  draw(...args);
+  if (same) page.scrollTop = top;
+  page.dataset.drawn = ui.page;
+};
+renderPlaying = keepsScroll(renderPlaying); renderLibrary = keepsScroll(renderLibrary); renderPlaylists = keepsScroll(renderPlaylists);
+renderSound = keepsScroll(renderSound); renderSettings = keepsScroll(renderSettings);
+
+// ---- First-run tour and What's new ---------------------------------------------------------------
+// The words and places of the steps are in this one table; their order, and when the tour shows, are decided in the core (tour.rs).
+
+/** The id of the news in this release. Change it, and NEWS, when a release has something to tell; leave NEWS empty when it has not. Each id is shown once. */
+const NEWS_ID = '2026-12';
+/** What's new in this release, 2 to 4 items: a short title and a line. */
+const NEWS = [
+  ['Headroom and Audiophile', 'Headroom is on the Playing page, and the spectrum shows what it does. Audiophile plays only the original audio, with your settings kept.'],
+  ['Media keys and Open with', 'Your keyboard’s media keys and the system’s Now Playing controls work, and Open with Xciter plays a song on its own.'],
+  ['Finding your devices', 'Finding your other devices on the network is steadier, and Settings says what it is doing.'],
+];
+const newsId = () => (NEWS.length ? NEWS_ID : '');
+
+/** Per step: the page it shows, the element it lights, and what it says. */
+const TOUR_STEPS = {
+  welcome: { page: 'playing', title: 'Welcome to Xciter', text: 'Your own music, with an exciter that gives it bite and air. This is a one-minute look around. You can skip it at any time.' },
+  add_music: { page: 'library', target: '#add, #addEmpty', title: 'Add your music', text: 'Xciter reads your music where it is: nothing is copied or moved. Choose a folder with Add folder.' },
+  play: { page: 'library', target: '#page .song, #rail [data-page="library"]', title: 'Play a song', text: 'Click any song to play it. It plays through Xciter’s sound, which is the part you can change. You can also open a song from your file manager with Open with Xciter.' },
+  controls: { page: 'playing', target: '#spectrumCard .chips', title: 'Shape what you hear', text: 'Effects, Headroom and Audiophile are right under the spectrum. Audiophile plays only the original audio, so turn it on and off while a song plays and hear what Xciter adds.', audiophile: true },
+  sound: { page: 'sound', target: '#rail [data-page="sound"]', title: 'Tone and Studio', text: 'Choose Gentle, Signature or Bold, or shape the equalizer yourself.' },
+  lists: { page: 'playlists', target: '#rail [data-page="playlists"]', title: 'Library and Playlists', text: 'Library holds every song, album and artist. Playlists keep the songs you choose, in the order you like.' },
+  settings_and_pro: { page: 'settings', target: '#page .card.pro', title: 'Settings and Pro', text: 'Appearance, music folders and your other devices are in Settings. Pro lets your phones find this computer and play its music; every sound feature stays free.' },
+};
+
+let tour = null;
+
+async function startTour() {
+  if (tour) return;
+  tour = { steps: [], at: 0, audiophile: !!(ui.sound && ui.sound.audiophile), previous: document.activeElement };
+  await tourStep('welcome');
+}
+
+async function tourStep(name) {
+  const steps = await api('tour_steps', { hasMusic: ui.songs.length > 0 });
+  // A step that no longer applies (music appeared while it showed) is replaced by the next one that does.
+  const order = Object.keys(TOUR_STEPS);
+  if (!steps.includes(name)) name = steps.find((s) => order.indexOf(s) > order.indexOf(name)) || steps[steps.length - 1];
+  tour.steps = steps; tour.at = steps.indexOf(name);
+  const def = TOUR_STEPS[name];
+  if (ui.page !== def.page) show(def.page);
+  drawTour(name, def);
+}
+
+function drawTour(name, def) {
+  let layer = $('#tour');
+  if (!layer) {
+    layer = document.createElement('div'); layer.id = 'tour';
+    layer.innerHTML = '<div id="tourLight" aria-hidden="true"></div><div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle"></div>';
+    document.body.appendChild(layer);
+  }
+  const last = tour.at === tour.steps.length - 1, card = $('#tourCard');
+  card.innerHTML = `<div class="count">${tour.at + 1} of ${tour.steps.length}</div><h2 id="tourTitle">${esc(def.title)}</h2><p>${esc(def.text)}</p>`
+    + (def.audiophile ? `<button class="button quiet wide" id="tourAudio">${ui.sound.audiophile ? 'Audiophile is on: turn it off' : 'Turn Audiophile on'}</button>` : '')
+    + `<div class="end">${last ? '' : '<button class="text-action" id="tourSkip">Skip</button>'}<span class="spacer"></span>${tour.at ? '<button class="button quiet" id="tourBack">Back</button>' : ''}<button class="button" id="tourNext">${last ? 'Done' : 'Next'}</button></div>`
+    + (last ? '<button class="text-action wide" id="tourPro">Look at Xciter Pro</button>' : '');
+  $('#tourNext').onclick = () => (last ? endTour() : tourStep(tour.steps[tour.at + 1]));
+  if ($('#tourBack')) $('#tourBack').onclick = () => tourStep(tour.steps[tour.at - 1]);
+  if ($('#tourSkip')) $('#tourSkip').onclick = endTour;
+  if ($('#tourPro')) $('#tourPro').onclick = () => { endTour(); show('settings'); };
+  if ($('#tourAudio')) $('#tourAudio').onclick = async () => { await setSound({ audiophile: !ui.sound.audiophile }); redrawSoundChips(); drawTour(name, def); };
+  tour.name = name;
+  placeTour(def);
+  $('#tourNext').focus();
+}
+
+/** Lights the element the step points at (a bright window in the dimmed screen) and puts the card on the side with room. */
+function placeTour(def) {
+  const light = $('#tourLight'), card = $('#tourCard');
+  const target = def.target ? document.querySelector(def.target) : null;
+  const box = target ? target.getBoundingClientRect() : null;
+  if (box && box.width) {
+    light.hidden = false;
+    Object.assign(light.style, { left: `${box.left - 6}px`, top: `${box.top - 4}px`, width: `${box.width + 12}px`, height: `${box.height + 8}px` });
+    const w = card.offsetWidth, h = card.offsetHeight;
+    const below = box.bottom + 16 + h < innerHeight - 8;
+    card.style.left = `${Math.min(Math.max(16, box.left + box.width / 2 - w / 2), innerWidth - w - 16)}px`;
+    card.style.top = `${below ? box.bottom + 16 : Math.max(16, box.top - h - 16)}px`;
+  } else {
+    light.hidden = true;
+    card.style.left = `${Math.max(16, (innerWidth - card.offsetWidth) / 2)}px`;
+    card.style.top = `${Math.max(16, (innerHeight - card.offsetHeight) / 2)}px`;
+  }
+}
+
+async function endTour() {
+  if (!tour) return;
+  const { audiophile, previous } = tour;
+  tour = null;
+  const layer = $('#tour'); if (layer) layer.remove();
+  // Audiophile goes back as it was.
+  if (ui.sound.audiophile !== audiophile) { await setSound({ audiophile }); if (ui.page === 'playing') redrawSoundChips(); }
+  await api('tour_finish', { news: newsId() });
+  show('playing');
+  if (previous && previous.focus) previous.focus();
+}
+
+addEventListener('resize', () => { if (tour && tour.name) placeTour(TOUR_STEPS[tour.name]); });
+
+/** The one-screen "What's new". */
+function showNews() {
+  const o = dialog(`<h2>What’s new in Xciter</h2><div class="news">${NEWS.map(([t, w]) => `<div class="item"><strong>${esc(t)}</strong><div class="count">${esc(w)}</div></div>`).join('')}</div>
+    <div class="end"><button class="button quiet" id="newsTour">Take the tour</button><button class="button" id="newsDone">Got it</button></div>`);
+  const done = () => { closeDialog(); api('tour_news_seen', { news: newsId() }); };
+  $('#newsDone').onclick = done; $('#newsDone').focus();
+  $('#newsTour').onclick = () => { done(); startTour(); };
+}
+
+/** The tour or What's new, when one is due. A song opened from outside comes first, and the tour waits for the next time. */
+async function showGuide() {
+  const due = await api('tour_decide', { news: newsId() });
+  if (ui.openedFromOutside) return;
+  if (due === 'tour') startTour(); else if (due === 'whats_new') showNews();
+}
+
 (async function start() {
   [ui.constants, ui.sound, ui.songs, ui.playlists, ui.folders, ui.share, ui.license, ui.devices] = await Promise.all([api('constants'), api('sound_get'), api('songs'), api('playlists'), api('folders'), api('share_state'), api('license_state'), api('devices_state')]);
   applyTheme();
@@ -1014,7 +1171,12 @@ addEventListener('resize', () => { if (ui.page === 'sound') drawEq(); });
   show(ui.songs.length ? 'playing' : 'library');
   // The splash goes once the first state is in: after at least 400 ms in all, so a fast start isn't a flicker, then a 250 ms fade.
   setTimeout(() => { const splash = $('#splash'); splash.classList.add('gone'); setTimeout(() => splash.remove(), 300); }, Math.max(0, 400 - performance.now()));
+  // After the splash has gone and the first page has settled.
+  setTimeout(showGuide, 900);
   window.__TAURI__.event.listen('changed', refreshState);
+  // A song opened from outside (a double-click, Open With): it plays on its own, so show it; or say it could not be played.
+  window.__TAURI__.event.listen('opened', async () => { ui.openedFromOutside = true; if (tour) await endTour(); await refreshState(); show('playing'); });
+  window.__TAURI__.event.listen('open-failed', () => notice("This file can't be played"));
   // A check-in changed the license (renewed, removed elsewhere, refunded): show it only if it is a real change and nothing is being typed or asked.
   window.__TAURI__.event.listen('license-changed', async () => {
     const [license, share] = await Promise.all([api('license_state'), api('share_state')]);
@@ -1023,7 +1185,7 @@ addEventListener('resize', () => { if (ui.page === 'sound') drawEq(); });
     if (changed && ui.page === 'settings' && !ui.licenseBusy && $('#overlay').hidden && document.activeElement?.id !== 'keyBox') renderSettings();
   });
   // A question needs the full window: it does not fit in the mini player.
-  window.__TAURI__.event.listen('pair-request', async (e) => { await setMini(false); pairRequest(e.payload); });
+  window.__TAURI__.event.listen('pair-request', async (e) => { await setMini(false); if (tour) await endTour(); pairRequest(e.payload); });
   window.__TAURI__.event.listen('devices-changed', loadDevices);
   setInterval(refreshState, 500);
   setInterval(syncLibrary, 10000);

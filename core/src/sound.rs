@@ -127,6 +127,9 @@ pub struct Sound {
     pub crossfade_seconds: f32,
     /// The window's theme: "auto", "scheduled", "light" or "dark".
     pub appearance: String,
+    /// Audiophile: only the original audio plays. Every setting above is kept but bypassed (effects, equalizer, Headroom, levelling,
+    /// master gain, dither) until this is turned off; only the crossfade stays. Saved.
+    pub audiophile: bool,
 }
 
 impl Default for Sound {
@@ -157,6 +160,7 @@ impl Default for Sound {
             crossfade_on: false,
             crossfade_seconds: 6.0,
             appearance: "auto".into(),
+            audiophile: false,
         }
     }
 }
@@ -772,5 +776,29 @@ mod tests {
             (0.15, 0.0, 8000.0, true)
         );
         assert_eq!(old.snapped().start_hz, 5000.0);
+    }
+
+    #[test]
+    fn audiophile_is_off_by_default_and_for_settings_saved_before_it_existed() {
+        assert!(!Sound::default().audiophile);
+        let old: Sound = serde_json::from_str(r#"{"profile":"bold","headroom":false}"#)
+            .expect("an older file still loads");
+        assert!(!old.audiophile);
+        assert!(!old.headroom);
+    }
+
+    #[test]
+    fn audiophile_is_saved_and_keeps_every_other_setting() {
+        let mut sound = Sound::default();
+        sound.choose_preset("Rock");
+        let before = serde_json::to_value(&sound).expect("serialisable");
+        sound.audiophile = true;
+        let text = serde_json::to_string(&sound).expect("serialisable");
+        let back: Sound = serde_json::from_str(&text).expect("loads");
+        assert!(back.audiophile);
+        // Only the switch differs: the settings it bypasses are kept for when it is turned off.
+        let mut after = serde_json::to_value(&back).expect("serialisable");
+        after["audiophile"] = serde_json::Value::Bool(false);
+        assert_eq!(before, after);
     }
 }

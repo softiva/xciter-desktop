@@ -16,6 +16,17 @@ pub(super) struct State {
     /// Tracks being fetched right now, so the same file is not asked for twice.
     pub(super) fetching: HashSet<String>,
     pub(super) running: bool,
+    /// Finding devices is wanted now (Pro), whether or not the system managed to start it.
+    pub(super) wanted: bool,
+    /// When the current look began.
+    pub(super) started: Option<Instant>,
+    /// Failures to start looking in a row, for the wait before trying again.
+    pub(super) failures: u32,
+    /// Which look the helper threads belong to: a restart makes the old ones end.
+    pub(super) epoch: u64,
+    /// A try again is already waiting, and the network is already being watched.
+    pub(super) retrying: bool,
+    pub(super) watching: bool,
     pub(super) pair_id: u64,
 }
 
@@ -81,6 +92,12 @@ impl Remote {
             pairing: None,
             fetching: HashSet::new(),
             running: false,
+            wanted: false,
+            started: None,
+            failures: 0,
+            epoch: 0,
+            retrying: false,
+            watching: false,
             pair_id: 0,
         };
         Arc::new(Self {

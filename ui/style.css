@@ -152,6 +152,8 @@ input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; bord
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button.chip:hover { filter: brightness(.96); }
 .chip.on { background: var(--accent); color: var(--on-accent); }
+/* With Audiophile on the sound settings are kept but not heard: they rest, dimmed, until it is turned off. */
+.rest { opacity: .4; pointer-events: none; }
 .chip.on svg { color: inherit; }
 
 #bar { grid-column: 1 / 3; background: var(--card); border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(180px, 1fr) minmax(320px, 2fr) minmax(120px, 1fr); align-items: center; gap: 16px; padding: 0 16px; }
@@ -289,3 +291,31 @@ select { cursor: pointer; }
 
 .song .s .remote { color: var(--accent); margin-left: 4px; }
 .song .s .remote::before { content: "·"; margin-right: 6px; color: var(--muted); }
+
+/* First-run tour: the screen is dimmed except for a bright window on the control being talked about. */
+#tour { position: fixed; inset: 0; z-index: 20; }
+#tourLight { position: fixed; border-radius: 14px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .72); outline: 2px solid var(--accent); pointer-events: none; transition: left .2s, top .2s, width .2s, height .2s; }
+#tourLight[hidden] { display: block; visibility: hidden; }
+#tour:has(#tourLight[hidden]) { background: rgba(0, 0, 0, .72); }
+#tourCard { position: fixed; width: min(360px, calc(100vw - 32px)); background: var(--card); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow); }
+#tourCard h2 { margin: 0; font-size: 19px; font-weight: 500; color: var(--accent); }
+#tourCard p { margin: 0; font-size: 14px; line-height: 1.45; }
+#tourCard .end { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+#tourCard .wide { width: 100%; justify-content: center; min-height: 40px; }
+.spacer { flex: 1; }
+.news { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.gives { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.gives strong { font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { #tourLight { transition: none; } }
+
+/* Short eases (about 150 to 200 ms) for a new page, dialogs and menus. Not for anyone who asked for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  #page.enter { animation: pagein .18s ease-out; }
+  .dialog { animation: popin .16s ease-out; }
+  #overlay:not([hidden]) { animation: fadein .16s ease-out; }
+  .menu { animation: popin .12s ease-out; }
+  #tourCard { animation: popin .18s ease-out; }
+}
+@keyframes pagein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes popin { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }

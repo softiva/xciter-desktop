@@ -137,6 +137,13 @@ fn is_audio(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// A song from a file that was opened from outside ("Open with Xciter", a double-click): its tags, or the file name for a title. Its id is the
+/// file's full path, like any song here. `None` when the path is not an audio file that can be read; it is not added to the library.
+pub fn track_from_file(path: &Path) -> Option<Track> {
+    let path = std::path::absolute(path).ok()?;
+    (path.is_file() && is_audio(&path)).then(|| read(&path))
+}
+
 fn walk(folder: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(folder) else {
         return;
@@ -507,8 +514,78 @@ pub fn artwork_bytes(path: &str, pixels: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    /// A short mono 16-bit WAV, written to a fresh folder: the smallest real audio file.
+    pub(crate) fn tone_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "xciter-library-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("a temp folder");
+        let rate = 8000u32;
+        let samples: Vec<u8> = (0..rate)
+            .flat_map(|i| (((i as f32 * 0.2).sin() * 8000.0) as i16).to_le_bytes())
+            .collect();
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&samples);
+        let path = dir.join(name);
+        fs::write(&path, wav).expect("a file");
+        path
+    }
+
+    #[test]
+    fn an_opened_file_is_read_with_its_file_name_as_the_title() {
+        let path = tone_file("Opened tone.wav");
+        let track = track_from_file(&path).expect("an audio file that can be read");
+        assert_eq!(track.title, "Opened tone");
+        assert_eq!(track.artist, "Unknown artist");
+        assert_eq!(track.kind, "WAV");
+        assert_eq!(track.sample_rate, 8000);
+        assert!((track.duration - 1.0).abs() < 0.01, "about a second long");
+        assert!(
+            std::path::Path::new(&track.id).is_absolute(),
+            "its id is the full path"
+        );
+    }
+
+    #[test]
+    fn an_opened_file_that_is_missing_is_refused() {
+        let path = tone_file("gone.wav");
+        fs::remove_file(&path).expect("remove");
+        assert!(track_from_file(&path).is_none());
+    }
+
+    #[test]
+    fn an_opened_file_that_is_not_audio_is_refused() {
+        let path = tone_file("notes.txt");
+        assert!(track_from_file(&path).is_none());
+    }
+
+    #[test]
+    fn an_opened_folder_is_refused() {
+        let path = tone_file("inside.wav");
+        let folder = path.parent().expect("a folder").join("album.wav");
+        fs::create_dir_all(&folder).expect("a folder named like a song");
+        assert!(track_from_file(&folder).is_none());
+    }
+
     #[test]
     fn track_numbers_from_file_names() {
         assert_eq!(file_track_number("08 - In The End"), 8);

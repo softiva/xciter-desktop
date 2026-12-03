@@ -20,6 +20,20 @@ fn token(signer: &SigningKey, device: &str, exp: u64, pro: bool) -> String {
     format!("{body}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
 }
 
+/// A token signed the way the license server signs it (Node's Ed25519, see `server/functions/src/token.ts`), with a throwaway key: the
+/// signature check must keep accepting these whatever happens to the library that does it.
+#[test]
+fn a_token_signed_by_the_server_s_method_is_accepted() {
+    let public = parse_public_key("6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=").expect("a key");
+    let token = "eyJ2IjoxLCJrIjoiMDEyMzQ1Njc4OWFiY2RlZiIsImQiOiJ0ZXN0LWRldmljZSIsImlhdCI6MTAwMCwiZXhwIjoyMDAwLCJwcm8iOnRydWV9.\
+                 Or4unVx-9VJWmtPJU6YGpKoOQ5FOr97ABMrGllLILQEeUkZqPm35kca1JQjCyM4iz8-8GX97ZoW9N9s8Ru8JCQ";
+    let claims = verify_token(token, &public, "test-device", 1500).expect("accepted");
+    assert_eq!((claims.d.as_str(), claims.exp), ("test-device", 2000));
+    // One character of the signed part changed is a different message.
+    let altered = token.replacen("eyJ2", "eyJ3", 1);
+    assert_eq!(verify_token(&altered, &public, "test-device", 1500), None);
+}
+
 #[test]
 fn a_token_for_this_device_that_has_not_run_out_is_pro() {
     let signer = signing(1);

@@ -33,5 +33,5 @@ pub fn devices_cancel(app: State<App>) {
 }
 #[tauri::command]
 pub fn devices_forget(app: State<App>, id: String) {
-    app.remote.forget(&id);
+    app.remote.unpair(&id);
 }

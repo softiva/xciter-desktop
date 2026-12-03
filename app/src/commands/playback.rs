@@ -117,10 +117,3 @@ pub fn set_meter(app: State<App>, wanted: bool) {
 pub fn meter(app: State<App>) -> Option<(Vec<f32>, Vec<f32>)> {
     player(&app).levels()
 }
-
-#[tauri::command]
-pub fn compare(app: State<App>, on: bool) {
-    let mut p = player(&app);
-    p.comparing = on;
-    p.push_sound();
-}

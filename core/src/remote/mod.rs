@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod base;
 mod cache;
@@ -34,6 +34,7 @@ mod connection;
 mod discovery;
 mod model;
 mod pairing;
+mod status;
 mod tls;
 mod view;
 
@@ -43,6 +44,7 @@ use tls::*;
 
 pub use base::*;
 pub use model::*;
+pub use status::{retry_delay, status, Status, LOOK_FOR};
 
 #[cfg(test)]
 mod tests;

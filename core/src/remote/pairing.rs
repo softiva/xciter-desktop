@@ -166,6 +166,38 @@ impl Remote {
         self.save_hosts(&state);
     }
 
+    /// The person's "Unpair": tells the other device, so it takes this one off its list too, and forgets it here. The telling is best effort:
+    /// a device that is out of reach (or older) keeps this computer on its list until it is removed there.
+    pub fn unpair(self: &Arc<Self>, id: &str) {
+        // Where it answered last, or else where it is being announced.
+        let known = {
+            let state = lock(&self.state);
+            state.address.get(id).copied().or_else(|| {
+                state
+                    .nearby
+                    .get(id)
+                    .and_then(|seen| seen.addresses.first().copied())
+            })
+        };
+        if let (Some(host), Some((ip, port))) = (self.host_of(id), known) {
+            let _ = thread::Builder::new()
+                .name("xciter-unpair".into())
+                .spawn(move || {
+                    let Some(client) =
+                        Client::new(Some(host.fingerprint.clone()), Duration::from_secs(5))
+                    else {
+                        return;
+                    };
+                    let _ = client
+                        .agent
+                        .post(&format!("https://{ip}:{port}/unpair"))
+                        .set("Authorization", &format!("Bearer {}", host.token))
+                        .call();
+                });
+        }
+        self.forget(id);
+    }
+
     /// Stops reading a device and forgets the pairing.
     pub fn forget(&self, id: &str) {
         let mut state = lock(&self.state);

@@ -2,14 +2,15 @@
 mod queue;
 
 use crate::engine::{Engine, Event, Item, Plan, SoundSnapshot};
-use crate::library::{Library, Track};
+use crate::library::{self, Library, Track};
+use crate::now_playing::{seek_target, RemoteCommand};
 use crate::remote::{is_remote, Remote};
 use crate::sound::Sound;
 use queue::Queue;
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
@@ -76,8 +77,6 @@ pub struct Player {
     pub library: Library,
     /// The sound settings, saved on every change.
     pub sound: Sound,
-    /// Compare: hearing the original for a moment. Never saved.
-    pub comparing: bool,
     queue: Queue,
     history: std::collections::HashMap<String, (u32, u64)>,
     last_counted: Option<String>,
@@ -87,6 +86,8 @@ pub struct Player {
     failed: bool,
     seconds: f64,
     failures: usize,
+    /// The queue is one song opened from outside ("Open with"): played once, kept out of the saved queue and the play counts.
+    external: bool,
 }
 
 impl Player {
@@ -107,7 +108,6 @@ impl Player {
             .and_then(|d| serde_json::from_slice(&d).ok())
             .unwrap_or_default();
         let mut player = Self {
-            comparing: false,
             history,
             last_counted: None,
             dir,
@@ -125,6 +125,7 @@ impl Player {
             failed: false,
             seconds: 0.0,
             failures: 0,
+            external: false,
         };
         player.push_sound();
         player.restore();
@@ -237,15 +238,19 @@ impl Player {
     pub fn push_sound(&mut self) {
         self.sound.sync_profile();
         let s = &self.sound;
-        self.engine.set_sound(SoundSnapshot {
-            effects: s.effects(),
-            curve: s.curve_array(),
-            eq_on: s.eq_on,
-            levelling: s.levelling.clone(),
-            master_db: s.master_db,
-            headroom: s.headroom,
-            crossfade: s.crossfade(),
-            original: self.comparing,
+        self.engine.set_sound(if s.audiophile {
+            SoundSnapshot::plain(s.crossfade())
+        } else {
+            SoundSnapshot {
+                effects: s.effects(),
+                curve: s.curve_array(),
+                eq_on: s.eq_on,
+                levelling: s.levelling.clone(),
+                master_db: s.master_db,
+                headroom: s.headroom,
+                crossfade: s.crossfade(),
+                original: false,
+            }
         });
         if let Ok(data) = serde_json::to_vec_pretty(&self.sound) {
             let _ = fs::write(self.dir.join("sound.json"), data);
@@ -269,8 +274,8 @@ impl Player {
                     gain: t.gain.clone(),
                 })
                 .collect(),
-            repeat_one: self.queue.repeat == Repeat::One,
-            repeat_all: self.queue.repeat == Repeat::All,
+            repeat_one: self.queue.repeat == Repeat::One && !self.external,
+            repeat_all: self.queue.repeat == Repeat::All && !self.external,
         }
     }
 
@@ -305,11 +310,46 @@ impl Player {
 
     /// Plays `tracks` from `position` (shuffled after it, with shuffle on).
     pub fn play(&mut self, tracks: Vec<Track>, position: usize) {
+        self.begin(tracks, position, false);
+    }
+
+    fn begin(&mut self, tracks: Vec<Track>, position: usize, external: bool) {
         if !self.queue.set(tracks, position) {
             return;
         }
+        self.external = external;
         self.failures = 0;
         self.start(0.0, true);
+    }
+
+    /// What the system's media controls asked for (a media key, the flyout's or lock screen's buttons, `playerctl`).
+    pub fn run_remote(&mut self, command: RemoteCommand) {
+        match command {
+            RemoteCommand::Play => {
+                if !self.playing {
+                    self.toggle();
+                }
+            }
+            RemoteCommand::Pause | RemoteCommand::Stop => self.pause(),
+            RemoteCommand::Toggle => self.toggle(),
+            RemoteCommand::Next => self.next(),
+            RemoteCommand::Previous => self.previous(),
+            RemoteCommand::SeekTo(seconds) => self.seek(seconds.max(0.0)),
+            RemoteCommand::SeekBy(by) => {
+                let state = self.state();
+                self.seek(seek_target(state.seconds, state.duration, by));
+            }
+        }
+    }
+
+    /// "Open with Xciter": plays a song from a file anywhere on this computer as the only item in Now Playing. It stops at the end, it is not
+    /// added to the library, and it is not kept as the queue to come back to. False when the file is not audio that can be read.
+    pub fn play_external(&mut self, path: &Path) -> bool {
+        let Some(track) = library::track_from_file(path) else {
+            return false;
+        };
+        self.begin(vec![track], 0, true);
+        true
     }
 
     /// Plays `tracks` in a random order, with shuffle off.
@@ -454,6 +494,7 @@ impl Player {
         if now.id == track.id {
             return;
         }
+        self.external = false;
         self.queue.insert_next(track);
         self.push_plan();
     }
@@ -467,6 +508,7 @@ impl Player {
         if now.id == track.id {
             return;
         }
+        self.external = false;
         self.queue.append(track);
         self.push_plan();
     }
@@ -492,7 +534,7 @@ impl Player {
                     self.failures = 0;
                     self.save();
                 }
-                if self.last_counted.as_ref() != Some(&id) {
+                if !self.external && self.last_counted.as_ref() != Some(&id) {
                     // a seek isn't another play
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -588,6 +630,10 @@ impl Player {
     }
 
     fn save(&self) {
+        // A song opened from outside is a one-off: the queue to come back to stays the one saved before it.
+        if self.external {
+            return;
+        }
         let saved = Saved {
             ids: self.queue.order.iter().map(|t| t.id.clone()).collect(),
             original: self.queue.original.iter().map(|t| t.id.clone()).collect(),
@@ -657,5 +703,44 @@ mod tests {
     #[test]
     fn repeat_is_saved_in_lowercase() {
         assert_eq!(serde_json::to_string(&Repeat::One).unwrap(), "\"one\"");
+    }
+
+    #[test]
+    fn an_opened_song_plays_alone_and_the_saved_queue_stays() {
+        let dir = std::env::temp_dir().join(format!("xciter-player-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a folder");
+        fs::write(
+            dir.join("queue.json"),
+            br#"{"ids":["a"],"original":["a"],"index":0,"seconds":3.0,"shuffle":false}"#,
+        )
+        .expect("a saved queue");
+        let before = fs::read(dir.join("queue.json")).expect("read");
+        let mut player = Player::new(dir.clone());
+        let song = crate::library::tests::tone_file("Opened song.wav");
+        assert!(player.play_external(&song));
+        let state = player.state();
+        assert_eq!(state.current.map(|t| t.title), Some("Opened song".into()));
+        assert!(state.up_next.is_empty(), "nothing queued after it");
+        assert!(
+            player.library.songs.is_empty(),
+            "the library is not changed"
+        );
+        assert!(player.history().is_empty(), "no play is counted");
+        assert_eq!(
+            fs::read(dir.join("queue.json")).expect("read"),
+            before,
+            "the saved queue is left alone"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_audio_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("xciter-player-refuse-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut player = Player::new(dir);
+        let text = crate::library::tests::tone_file("notes.txt");
+        assert!(!player.play_external(&text));
+        assert!(player.state().current.is_none());
     }
 }

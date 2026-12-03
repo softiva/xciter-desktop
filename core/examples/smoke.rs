@@ -208,10 +208,13 @@ fn main() {
             "the Bold profile",
             Box::new(|p: &mut Player| p.sound.select_profile("bold")),
         ),
-        ("Compare on", Box::new(|p: &mut Player| p.comparing = true)),
         (
-            "Compare off",
-            Box::new(|p: &mut Player| p.comparing = false),
+            "Audiophile on",
+            Box::new(|p: &mut Player| p.sound.audiophile = true),
+        ),
+        (
+            "Audiophile off",
+            Box::new(|p: &mut Player| p.sound.audiophile = false),
         ),
     ];
     for (name, change) in changes {

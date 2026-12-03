@@ -6,4 +6,5 @@ pub mod license;
 pub mod playback;
 pub mod share;
 pub mod sound;
+pub mod tour;
 pub mod window;

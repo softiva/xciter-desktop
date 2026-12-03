@@ -179,6 +179,45 @@ fn a_computer_that_removed_this_one_is_forgotten() {
 }
 
 #[test]
+fn unpairing_here_takes_this_computer_off_the_hosts_list() {
+    let p = setup("unpair");
+    p.remote.pair(&p.host_id);
+    let request = p
+        .requests
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the host is asked");
+    p.host.respond(&request.id, true);
+    wait("the library", || {
+        Some(p.remote.tracks()).filter(|t| !t.is_empty())
+    });
+    assert_eq!(p.host.devices().len(), 1);
+    p.remote.unpair(&p.host_id);
+    assert!(p.remote.view()["paired"].as_array().unwrap().is_empty());
+    wait("the host to drop this computer", || {
+        p.host.devices().is_empty().then_some(())
+    });
+}
+
+#[test]
+fn unpairing_tells_a_computer_that_is_seen_but_not_yet_connected_to() {
+    let p = setup("unpair-seen");
+    p.remote.pair(&p.host_id);
+    let request = p
+        .requests
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the host is asked");
+    p.host.respond(&request.id, true);
+    wait("the library", || {
+        Some(p.remote.tracks()).filter(|t| !t.is_empty())
+    });
+    lock(&p.remote.state).address.clear();
+    p.remote.unpair(&p.host_id);
+    wait("the host to drop this computer", || {
+        p.host.devices().is_empty().then_some(())
+    });
+}
+
+#[test]
 fn only_the_paired_certificate_is_trusted() {
     let p = setup("pinned");
     p.remote.pair(&p.host_id);

@@ -12,5 +12,6 @@
   ],
   "paired": [],
   "pairing": null,
-  "running": false
+  "running": false,
+  "status": "off"
 }

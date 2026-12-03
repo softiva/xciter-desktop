@@ -62,8 +62,20 @@ pub struct SoundSnapshot {
     pub headroom: bool,
     /// Crossfade length between songs, in seconds; 0 is none.
     pub crossfade: f64,
-    /// Compare: play the loudness-matched original instead of the processed sound.
+    /// Play the loudness-matched original instead of the processed sound (no longer asked for by the window; Audiophile uses `plain`).
     pub original: bool,
+}
+
+impl SoundSnapshot {
+    /// Audiophile: the audio goes through untouched (no effects, equalizer, headroom, levelling or gain); only the crossfade stays.
+    pub fn plain(crossfade: f64) -> Self {
+        Self {
+            levelling: "none".into(),
+            headroom: false,
+            crossfade,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for SoundSnapshot {
@@ -158,5 +170,23 @@ impl Shared {
             started: AtomicU64::new(0),
             target: Mutex::new(None),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_plain_snapshot_changes_nothing_but_keeps_the_crossfade() {
+        let plain = SoundSnapshot::plain(6.0);
+        assert!(!plain.effects.active(), "no effect may run");
+        assert!(plain.curve.iter().all(|gain| *gain == 0.0), "a flat curve");
+        assert!(!plain.eq_on);
+        assert_eq!(plain.levelling, "none", "no ReplayGain");
+        assert_eq!(plain.master_db, 0.0, "no master gain");
+        assert!(!plain.headroom, "no headroom cut");
+        assert!(!plain.original, "not the loudness-matched original either");
+        assert_eq!(plain.crossfade, 6.0);
     }
 }

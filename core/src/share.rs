@@ -490,6 +490,24 @@ fn read_request(tls: &mut Tls) -> std::io::Result<Option<Request>> {
     }))
 }
 
+/// Removes the paired device whose token the request carries, and only that one, and saves the list.
+fn unpair(shared: &Shared, headers: &HashMap<String, String>) {
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    if token.is_empty() {
+        return;
+    }
+    let hashed = sha(token.as_bytes());
+    let mut identity = lock(&shared.identity);
+    identity.devices.retain(|d| d.token_hash != hashed);
+    if let Ok(data) = serde_json::to_vec(&*identity) {
+        // If it cannot be saved the device is still gone until the app is closed.
+        let _ = fs::write(&shared.path, data);
+    }
+}
+
 /// Whether the request carries the token of a device paired with this computer.
 fn is_paired(shared: &Shared, headers: &HashMap<String, String>) -> bool {
     let token = headers
@@ -538,6 +556,11 @@ fn serve(tcp: TcpStream, shared: Arc<Shared>, config: Arc<ServerConfig>) -> std:
     }
     if !is_paired(&shared, &request.headers) {
         return respond(&mut tls, "401 Unauthorized", "text/plain", b"not paired");
+    }
+    // A device that unpairs says so, with its own token, and is taken off this computer's list.
+    if method == "POST" && path == "/unpair" {
+        unpair(&shared, &request.headers);
+        return respond(&mut tls, "200 OK", "text/plain", b"unpaired");
     }
     if method == "GET" && path == "/library" {
         return serve_library(&mut tls, &shared);
@@ -735,6 +758,30 @@ mod tests {
 
     fn bearer(token: &str) -> HashMap<String, String> {
         HashMap::from([("authorization".to_string(), format!("Bearer {token}"))])
+    }
+
+    fn paired(id: &str, token: &str) -> PairedDevice {
+        PairedDevice {
+            id: id.into(),
+            name: id.into(),
+            token_hash: sha(token.as_bytes()),
+        }
+    }
+
+    #[test]
+    fn unpairing_takes_off_only_the_device_whose_token_asked() {
+        let shared = shared_with(vec![paired("phone", "one"), paired("tablet", "two")]);
+        unpair(&shared, &bearer("one"));
+        assert!(!is_paired(&shared, &bearer("one")));
+        assert!(is_paired(&shared, &bearer("two")));
+    }
+
+    #[test]
+    fn unpairing_with_no_token_or_an_unknown_one_changes_nothing() {
+        let shared = shared_with(vec![paired("phone", "one")]);
+        unpair(&shared, &HashMap::new());
+        unpair(&shared, &bearer("someone-else"));
+        assert!(is_paired(&shared, &bearer("one")));
     }
 
     #[test]

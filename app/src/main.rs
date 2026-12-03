@@ -3,6 +3,8 @@
 
 mod commands;
 mod error;
+mod open;
+mod system_media;
 
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -23,6 +25,8 @@ struct App {
     license: Arc<License>,
     /// The full window's size while the mini player is showing.
     full_size: Mutex<Option<tauri::LogicalSize<f64>>>,
+    /// What the first-run tour and What's new have shown.
+    tour: Mutex<xciter_core::tour::Tour>,
 }
 
 /// The player, locked for one command.
@@ -41,6 +45,7 @@ fn computer_name() -> String {
 /// Makes the player, the license, sharing and finding other devices, and hands them to the window.
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let dir = app.path().app_data_dir()?;
+    let tour_dir = dir.clone();
     let mut created = Player::new(dir.clone());
     let name = computer_name();
     let license = Arc::new(License::app(&dir, name.clone()));
@@ -78,10 +83,32 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         remote,
         license: license.clone(),
         full_size: Mutex::new(None),
+        tour: Mutex::new(xciter_core::tour::Tour::open(&tour_dir)),
     });
     check_license_while_open(app.handle().clone(), license);
-    forward_player_events(app.handle().clone(), player, events);
+    forward_player_events(app.handle().clone(), player.clone(), events);
+    system_media::start(app.handle().clone(), player, window_number(app));
+    // Opened with a song (Windows and Linux hand it over as an argument; macOS sends an event, which may already be waiting).
+    open::queue(
+        app.handle(),
+        open::paths_from_arguments(std::env::args().skip(1)),
+    );
+    open::play_waiting(app.handle());
     Ok(())
+}
+
+/// The main window's handle as a number, for the media flyout on Windows (unused elsewhere).
+#[cfg(target_os = "windows")]
+fn window_number(app: &tauri::App) -> Option<usize> {
+    app.get_webview_window("main")
+        .and_then(|window| window.hwnd().ok())
+        .map(|hwnd| hwnd.0 as usize)
+}
+
+/// The main window's handle as a number, for the media flyout on Windows (unused elsewhere).
+#[cfg(not(target_os = "windows"))]
+fn window_number(_app: &tauri::App) -> Option<usize> {
+    None
 }
 
 /// Checks in at launch, then about once a day while open; a failed check changes nothing (the cached token
@@ -114,6 +141,15 @@ fn forward_player_events(handle: AppHandle, player: Arc<Mutex<Player>>, events: 
 /// The window's commands are listed here, so this is long by nature.
 fn main() {
     tauri::Builder::default()
+        // First, so a second launch (double-clicking a song while Xciter is open) hands its file to this window and quits.
+        .plugin(tauri_plugin_single_instance::init(
+            |app, arguments, _folder| {
+                open::queue(
+                    app,
+                    open::paths_from_arguments(arguments.into_iter().skip(1)),
+                );
+            },
+        ))
         .plugin(tauri_plugin_dialog::init())
         // Opens Xciter's privacy policy, terms and support pages (https://softiva.app/xciter/...) in the browser.
         .plugin(tauri_plugin_opener::init())
@@ -143,7 +179,6 @@ fn main() {
             commands::playback::remove_up_next,
             commands::playback::set_meter,
             commands::playback::meter,
-            commands::playback::compare,
             commands::sound::sound_get,
             commands::sound::constants,
             commands::sound::sound_set,
@@ -175,8 +210,25 @@ fn main() {
             commands::license::license_remove,
             commands::license::license_deactivate,
             commands::license::license_check,
-            commands::window::set_mini
+            commands::window::set_mini,
+            commands::tour::tour_decide,
+            commands::tour::tour_steps,
+            commands::tour::tour_finish,
+            commands::tour::tour_news_seen
         ])
-        .run(tauri::generate_context!())
-        .expect("Xciter could not start");
+        .build(tauri::generate_context!())
+        .expect("Xciter could not start")
+        .run(|handle, event| {
+            // macOS: "open these files" (a double-click or Open With), also when Xciter is not running yet.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let paths = urls
+                    .iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .collect();
+                open::queue(handle, paths);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (handle, event);
+        });
 }

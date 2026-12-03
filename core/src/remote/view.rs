@@ -42,6 +42,8 @@ impl Remote {
             .map(|n| json!({ "id": n.id, "name": n.name }))
             .collect();
         nearby.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-        json!({ "running": state.running, "cacheBytes": self.cache_size(), "nearby": nearby, "paired": paired, "pairing": state.pairing })
+        let looked = state.started.map(|at| at.elapsed()).unwrap_or_default();
+        let status = status(state.wanted, state.running, looked, state.nearby.len());
+        json!({ "running": state.running, "status": status, "cacheBytes": self.cache_size(), "nearby": nearby, "paired": paired, "pairing": state.pairing })
     }
 }
