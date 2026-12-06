@@ -66,6 +66,8 @@ pub struct OriginalMatch {
     pub(super) mix: f32,
     /// How much the original is scaled to match the processed loudness (1 is unchanged).
     pub ratio: f32,
+    /// The most the original may be turned up to match (1.5 unless changed with [`Self::with_max_ratio`]).
+    pub(super) max_ratio: f32,
     pub(super) span: usize,
     pub(super) delayed_left: Vec<f32>,
     pub(super) delayed_right: Vec<f32>,
@@ -89,6 +91,7 @@ impl OriginalMatch {
             acc_out: 0.0,
             mix: 0.0,
             ratio: 1.0,
+            max_ratio: 1.5,
             span,
             delayed_left: vec![0.0; span],
             delayed_right: vec![0.0; span],
@@ -96,6 +99,14 @@ impl OriginalMatch {
             block_right: Vec::new(),
             at: 0,
         }
+    }
+
+    /// The same matcher, allowed to turn the original up by as much as `max_ratio` (a ratio of amplitude, 2.0 is 6 dB) to match a
+    /// processed sound that has been made louder. The Player keeps the default of 1.5.
+    #[must_use]
+    pub fn with_max_ratio(mut self, max_ratio: f32) -> Self {
+        self.max_ratio = max_ratio.max(1.0);
+        self
     }
 
     /// Writes the processed block, or the loudness-matched original when `original` is true, into `left`/`right`.
@@ -133,7 +144,9 @@ impl OriginalMatch {
         self.acc_dry = self.acc_dry * decay + dry;
         self.acc_out = self.acc_out * decay + out;
         if self.acc_dry > 1e-9 {
-            self.ratio = (self.acc_out / self.acc_dry).sqrt().clamp(0.1, 1.5) as f32;
+            self.ratio = (self.acc_out / self.acc_dry)
+                .sqrt()
+                .clamp(0.1, f64::from(self.max_ratio)) as f32;
         }
         let target = if original { 1.0f32 } else { 0.0 };
         if self.mix == 0.0 && target == 0.0 {
