@@ -29,6 +29,7 @@ pub struct License {
     pub(super) path: PathBuf,
     pub(super) name: String,
     pub(super) platform: &'static str,
+    pub(super) product: Product,
     pub(super) saved: Mutex<Saved>,
 }
 
@@ -97,12 +98,20 @@ impl License {
             path,
             name,
             platform,
+            product: Product::Player,
             saved: Mutex::new(saved),
         };
         if fresh {
             license.save(&lock(&license.saved));
         }
         license
+    }
+
+    /// This license is for `product`: its requests name it, and only a token made for it counts. The Player's requests stay exactly as
+    /// they were (no `product` in them), so an older server keeps working with them.
+    pub fn with_product(mut self, product: Product) -> Self {
+        self.product = product;
+        self
     }
 
     /// Made once and kept in this app's own storage; never derived from the hardware.
@@ -129,7 +138,14 @@ impl License {
     pub(super) fn valid(&self, saved: &Saved) -> bool {
         saved.key.is_some()
             && saved.token.as_deref().is_some_and(|t| {
-                verify_token(t, &self.config.public_key, &saved.device_id, self.now()).is_some()
+                verify_token_for(
+                    self.product,
+                    t,
+                    &self.config.public_key,
+                    &saved.device_id,
+                    self.now(),
+                )
+                .is_some()
             })
     }
 
@@ -160,7 +176,10 @@ impl License {
         }
     }
 
-    pub(super) fn call(&self, path: &str, body: Value) -> Reply {
+    pub(super) fn call(&self, path: &str, mut body: Value) -> Reply {
+        if self.product != Product::Player {
+            body["product"] = json!(self.product.as_str());
+        }
         let bytes = serde_json::to_vec(&body).unwrap_or_default();
         let headers = self.config.headers(path, &bytes, self.now());
         match self
@@ -220,7 +239,14 @@ impl License {
     pub(super) fn accept(&self, key: &str, reply: &Value) -> bool {
         let mut saved = lock(&self.saved);
         let good = reply["token"].as_str().filter(|t| {
-            verify_token(t, &self.config.public_key, &saved.device_id, self.now()).is_some()
+            verify_token_for(
+                self.product,
+                t,
+                &self.config.public_key,
+                &saved.device_id,
+                self.now(),
+            )
+            .is_some()
         });
         let Some(token) = good else { return false };
         saved.key = Some(key.to_string());

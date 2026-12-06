@@ -20,6 +20,17 @@ fn token(signer: &SigningKey, device: &str, exp: u64, pro: bool) -> String {
     format!("{body}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
 }
 
+/// A token made for `product` as the server makes it: the Player's says `pro`, the DSP's says `dsp` and has no `pro`.
+fn token_for(signer: &SigningKey, device: &str, exp: u64, product: &str) -> String {
+    let mut claims = json!({ "v": 1, "k": "0123456789abcdef", "d": device, "iat": T0, "exp": exp });
+    claims[if product == "dsp" { "dsp" } else { "pro" }] = json!(true);
+    let body = URL_SAFE_NO_PAD.encode(claims.to_string());
+    format!(
+        "{body}.{}",
+        URL_SAFE_NO_PAD.encode(signer.sign(body.as_bytes()).to_bytes())
+    )
+}
+
 /// A token signed the way the license server signs it (Node's Ed25519, see `server/functions/src/token.ts`), with a throwaway key: the
 /// signature check must keep accepting these whatever happens to the library that does it.
 #[test]
@@ -361,6 +372,10 @@ struct Fake {
     desktop_key: Mutex<Option<String>>,
     /// The key is for Xciter DSP only: the Player is refused with the server's words.
     dsp_only: Mutex<bool>,
+    /// The key is for the Player only: Xciter DSP is refused with the server's words.
+    player_only: Mutex<bool>,
+    /// The `product` each call named (empty when it named none).
+    products: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -375,6 +390,8 @@ impl Fake {
             forged: Mutex::new(false),
             desktop_key: Mutex::new(None),
             dsp_only: Mutex::new(false),
+            player_only: Mutex::new(false),
+            products: Mutex::new(Vec::new()),
         })
     }
     fn public(&self) -> [u8; 32] {
@@ -400,16 +417,16 @@ impl Fake {
         devices.extend(guard.iter());
         json!(devices.iter().map(|d| json!({ "id": d.id, "name": d.name, "platform": d.platform, "lastSeen": d.last_seen, "thisDevice": d.id == me })).collect::<Vec<_>>())
     }
-    fn reply(&self, me: &str, pro: bool) -> (u16, Value) {
+    fn reply(&self, me: &str, pro: bool, product: &str) -> (u16, Value) {
         let signer = if *lock(&self.forged) {
             signing(99)
         } else {
             self.signer.clone()
         };
-        let t = pro.then(|| token(&signer, me, self.now() + 60 * DAY, true));
+        let t = pro.then(|| token_for(&signer, me, self.now() + 60 * DAY, product));
         (
             200,
-            json!({ "pro": pro, "token": t, "expiresAt": null, "devices": self.list(me), "limit": 4, "activated": pro }),
+            json!({ "product": product, "pro": pro, "token": t, "expiresAt": null, "devices": self.list(me), "limit": 4, "activated": pro }),
         )
     }
     fn refuse(status: u16, code: &str, message: &str) -> (u16, Value) {
@@ -457,10 +474,19 @@ impl Http for Arc<Fake> {
             .to_string();
         lock(&self.calls).push(path.clone());
         let me = body["deviceId"].as_str().unwrap_or("").to_string();
+        let product = body["product"].as_str().unwrap_or("player").to_string();
+        lock(&self.products).push(body["product"].as_str().unwrap_or("").to_string());
         if tidy_key(body["key"].as_str().unwrap_or("")) != KEY {
             return Ok(Fake::refuse(404, "invalid_key", "That key is not right."));
         }
-        if *lock(&self.dsp_only) {
+        if product == "dsp" && *lock(&self.player_only) {
+            return Ok(Fake::refuse(
+                403,
+                "wrong_product",
+                "This key is for the Xciter Music Player. It does not unlock Xciter DSP.",
+            ));
+        }
+        if product == "player" && *lock(&self.dsp_only) {
             return Ok(Fake::refuse(
                 403,
                 "wrong_product",
@@ -496,13 +522,13 @@ impl Http for Arc<Fake> {
                 }
 
                 drop(devices);
-                Ok(self.reply(&me, true))
+                Ok(self.reply(&me, true, &product))
             }
             "/deactivate" => {
                 let target = body["targetDeviceId"].as_str().unwrap_or("").to_string();
                 lock(&self.devices).retain(|d| d.id != target);
                 let here = self.has(&me);
-                Ok(self.reply(&me, here))
+                Ok(self.reply(&me, here, &product))
             }
             "/status" => {
                 let mut devices = lock(&self.devices);
@@ -513,7 +539,7 @@ impl Http for Arc<Fake> {
                     false
                 };
                 drop(devices);
-                Ok(self.reply(&me, here))
+                Ok(self.reply(&me, here, &product))
             }
             _ => Ok(Fake::refuse(404, "not_found", "No such action")),
         }
@@ -555,6 +581,10 @@ impl Rig {
             Box::new(self.server.clone()),
             Box::new(move || now.load(Ordering::SeqCst)),
         )
+    }
+    /// "Launching Xciter DSP": the same folder logic, but the license is for the DSP.
+    fn open_dsp(&self) -> License {
+        self.open().with_product(Product::Dsp)
     }
     fn later(&self, seconds: u64) {
         self.now.fetch_add(seconds, Ordering::SeqCst);
@@ -922,4 +952,101 @@ fn the_stored_file_holds_no_more_than_the_license_needs() {
         .collect();
     names.sort();
     assert_eq!(names, ["checked", "device_id", "devices", "key", "token"]);
+}
+
+// ---- Xciter DSP: the same client for a second product -------------------------------------------------
+
+#[test]
+fn a_dsp_token_is_for_the_dsp_only_and_never_carries_pro() {
+    let signer = signing(1);
+    let public = signer.verifying_key().to_bytes();
+    let dsp = token_for(&signer, "device-one-id", T0 + DAY, "dsp");
+    let player = token_for(&signer, "device-one-id", T0 + DAY, "player");
+    assert!(verify_token_for(Product::Dsp, &dsp, &public, "device-one-id", T0).is_some());
+    assert!(
+        verify_token_for(Product::Dsp, &player, &public, "device-one-id", T0).is_none(),
+        "a Player token is nothing to the DSP"
+    );
+    assert!(
+        verify_token_for(Product::Player, &dsp, &public, "device-one-id", T0).is_none(),
+        "and the other way round"
+    );
+    // A token that says both is not one the server makes; the DSP does not take it.
+    let both = URL_SAFE_NO_PAD.encode(json!({ "v": 1, "k": "0123456789abcdef", "d": "device-one-id", "iat": T0, "exp": T0 + DAY, "pro": true, "dsp": true }).to_string());
+    let both = format!(
+        "{both}.{}",
+        URL_SAFE_NO_PAD.encode(signer.sign(both.as_bytes()).to_bytes())
+    );
+    assert!(verify_token_for(Product::Dsp, &both, &public, "device-one-id", T0).is_none());
+    // Another device, a run-out token and a changed token fail for the DSP as they do for the Player.
+    assert!(verify_token_for(Product::Dsp, &dsp, &public, "device-two-id", T0).is_none());
+    assert!(verify_token_for(Product::Dsp, &dsp, &public, "device-one-id", T0 + DAY).is_none());
+    assert!(verify_token_for(
+        Product::Dsp,
+        &dsp,
+        &signing(2).verifying_key().to_bytes(),
+        "device-one-id",
+        T0
+    )
+    .is_none());
+}
+
+#[test]
+fn the_dsp_names_its_product_and_the_player_does_not() {
+    let rig = Rig::new();
+    done(rig.open().activate(KEY));
+    done(rig.open_dsp().activate(KEY));
+    let named = lock(&rig.server.products).clone();
+    assert_eq!(
+        named,
+        vec!["".to_string(), "dsp".to_string()],
+        "the Player's calls carry no product, so an old server sees what it always saw"
+    );
+}
+
+#[test]
+fn a_dsp_key_makes_this_computer_licensed_for_the_dsp_and_it_survives_a_restart() {
+    let rig = Rig::new();
+    let dsp = rig.open_dsp();
+    assert!(!dsp.is_pro());
+    let view = done(dsp.activate(KEY));
+    assert!(view.pro, "licensed for the DSP");
+    assert!(rig.open_dsp().is_pro(), "after a restart");
+    assert!(
+        !rig.open().is_pro(),
+        "the same saved token is not Pro for the Player, which needs its own"
+    );
+    rig.later(DAY + 1);
+    assert!(rig.open_dsp().check_in().pro, "a check-in renews it");
+    assert_eq!(
+        lock(&rig.server.products).last().map(String::as_str),
+        Some("dsp"),
+        "the check-in names the product too"
+    );
+}
+
+#[test]
+fn the_dsp_refuses_a_player_only_key_in_the_servers_words() {
+    let rig = Rig::new();
+    *lock(&rig.server.player_only) = true;
+    match rig.open_dsp().activate(KEY) {
+        Outcome::Failed { message, offline } => {
+            assert!(!offline);
+            assert!(message.contains("does not unlock Xciter DSP"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!rig.open_dsp().is_pro());
+}
+
+#[test]
+fn a_server_that_answers_a_dsp_call_with_a_player_token_is_not_believed() {
+    // An old server ignores `product` and signs the Player's token: the DSP must not take it as its own.
+    let rig = Rig::new();
+    let dsp = rig.open_dsp();
+    let signer = signing(7);
+    let me = dsp.device_id();
+    let reply = json!({ "pro": true, "token": token(&signer, &me, T0 + 60 * DAY, true), "devices": [], "limit": 4 });
+    assert!(!dsp.accept(KEY, &reply));
+    assert!(!dsp.is_pro());
 }
