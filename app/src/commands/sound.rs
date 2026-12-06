@@ -22,6 +22,8 @@ pub struct Constants {
     bass_band_hz: &'static [f32],
     bass_air_hz: &'static [f32],
     version: String,
+    /// Whether to show a Buy button that opens the web shop.
+    web_shop: bool,
 }
 
 #[tauri::command]
@@ -42,6 +44,7 @@ pub fn constants() -> Constants {
         bass_band_hz: &dsp::BASS_BAND_HZ,
         bass_air_hz: &dsp::BASS_AIR_HZ,
         version,
+        web_shop: xciter_core::license::WEB_SHOP_OPEN,
     }
 }
 

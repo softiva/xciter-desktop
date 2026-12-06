@@ -7,6 +7,10 @@ use super::*;
 /// Settings, About, and must never be shipped.
 pub const DESKTOP_NETWORK_NEEDS_PRO: bool = option_env!("XCITER_NETWORK_FREE").is_none();
 
+/// Whether the window offers a Buy button that opens softiva.app. False until the web shop is open (the site, the license server and the
+/// Microsoft Store listing's purchase declaration are all ready); flipping it is part of the release that opens the shop.
+pub const WEB_SHOP_OPEN: bool = false;
+
 /// The two deployed servers. Debug builds and `cargo run` use stage, release builds
 /// production; each has its own signing key, desktop key and database.
 pub const STAGE_URL: &str = "https://asia-southeast1-softiva.cloudfunctions.net/apiStage";

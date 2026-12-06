@@ -134,6 +134,34 @@ fn a_token_that_is_not_pro_is_not_pro() {
     .is_none());
 }
 
+/// The DSP's token says `dsp` and has no `pro`, so even a correctly signed one is not Pro here (A8).
+#[test]
+fn a_token_for_the_dsp_is_not_pro_in_the_player() {
+    let signer = signing(1);
+    let body = URL_SAFE_NO_PAD.encode(
+        json!({ "v": 1, "k": "0123456789abcdef", "d": "device-one-id", "iat": T0, "exp": T0 + DAY, "dsp": true }).to_string(),
+    );
+    let dsp = format!(
+        "{body}.{}",
+        URL_SAFE_NO_PAD.encode(signer.sign(body.as_bytes()).to_bytes())
+    );
+    assert!(verify_token(
+        &dsp,
+        &signer.verifying_key().to_bytes(),
+        "device-one-id",
+        T0
+    )
+    .is_none());
+    // The Player's own token, as the new server still makes it, is accepted.
+    assert!(verify_token(
+        &token(&signer, "device-one-id", T0 + DAY, true),
+        &signer.verifying_key().to_bytes(),
+        "device-one-id",
+        T0
+    )
+    .is_some());
+}
+
 #[test]
 fn the_built_in_public_keys_read_from_base64_and_from_spki() {
     let raw = parse_public_key(STAGE_PUBLIC_KEY).unwrap();
@@ -331,6 +359,8 @@ struct Fake {
     forged: Mutex<bool>,
     /// When set, calls must carry a valid desktop signature made with this key, as the guarded server wants.
     desktop_key: Mutex<Option<String>>,
+    /// The key is for Xciter DSP only: the Player is refused with the server's words.
+    dsp_only: Mutex<bool>,
 }
 
 impl Fake {
@@ -344,6 +374,7 @@ impl Fake {
             calls: Mutex::new(Vec::new()),
             forged: Mutex::new(false),
             desktop_key: Mutex::new(None),
+            dsp_only: Mutex::new(false),
         })
     }
     fn public(&self) -> [u8; 32] {
@@ -428,6 +459,13 @@ impl Http for Arc<Fake> {
         let me = body["deviceId"].as_str().unwrap_or("").to_string();
         if tidy_key(body["key"].as_str().unwrap_or("")) != KEY {
             return Ok(Fake::refuse(404, "invalid_key", "That key is not right."));
+        }
+        if *lock(&self.dsp_only) {
+            return Ok(Fake::refuse(
+                403,
+                "wrong_product",
+                "This key is for Xciter DSP. It does not unlock the Xciter Music Player.",
+            ));
         }
         if *lock(&self.revoked) {
             return Ok(Fake::refuse(
@@ -620,6 +658,26 @@ fn a_refunded_key_cannot_be_entered() {
         Outcome::Failed { message, .. } => assert!(message.contains("refunded"), "{message}"),
         other => panic!("{other:?}"),
     }
+}
+
+/// A key bought for Xciter DSP only: the Player shows the server's own sentence and keeps nothing (A8).
+#[test]
+fn a_dsp_only_key_is_refused_with_the_servers_words_and_nothing_is_kept() {
+    let rig = Rig::new();
+    *lock(&rig.server.dsp_only) = true;
+    let license = rig.open();
+    match license.activate(KEY) {
+        Outcome::Failed { message, offline } => {
+            assert_eq!(
+                message,
+                "This key is for Xciter DSP. It does not unlock the Xciter Music Player."
+            );
+            assert!(!offline);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!license.is_pro() && license.view().key.is_none());
+    assert!(rig.open().view().key.is_none(), "nothing was saved");
 }
 
 #[test]

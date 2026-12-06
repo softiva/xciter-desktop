@@ -76,5 +76,6 @@
     "Heavy",
     "Smooth"
   ],
-  "version": "<version>"
+  "version": "<version>",
+  "webShop": false
 }

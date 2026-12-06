@@ -473,7 +473,7 @@ function libraryStats() {
   return [[ui.songs.length, 'songs'], [albums, 'albums'], [artists, 'artists'], [hours < 10 ? hours.toFixed(1) : Math.round(hours), 'hours']];
 }
 
-// ---- Xciter Pro: a license key bought in the Android or iPhone app, entered here ----------------------
+// ---- Xciter Pro: a license key bought on softiva.app or in the Android or iPhone app, entered here ----------------------
 const PLATFORMS = { android: 'Android', ios: 'iPhone', mac: 'Mac', windows: 'Windows', linux: 'Linux' };
 // What is typed or pasted, tidied as it goes: upper case, letters and digits only, a dash after every four, XCIT plus 16 at most.
 const tidyKey = (typed) => typed.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20).replace(/(.{4})(?=.)/g, '$1-');
@@ -487,6 +487,7 @@ function deviceRows(devices, removable) {
 }
 function proCard() {
   const l = ui.license;
+  const shop = !!(ui.constants && ui.constants.webShop);
   if (l.pro) {
     return `<div class="card pro">
       <div class="row-between"><span class="label">Xciter Pro</span><span class="chip on">Pro</span></div>
@@ -509,12 +510,13 @@ function proCard() {
   }
   return `<div class="card pro">
     <div class="row-between"><span class="label">Xciter Pro</span><span class="chip soft">Free</span></div>
-    <div class="lead">Buy Xciter Pro once in the Android or iPhone app, then enter its license key here. Pro removes ads on mobile and lets your other devices find this computer and play its music.</div>
+    <div class="lead">${shop ? 'Buy Xciter Pro once on softiva.app, or in the iPhone or Android app, then enter its license key here.' : 'Buy Xciter Pro once in the Android or iPhone app, then enter its license key here.'} Pro removes ads on mobile and lets your other devices find this computer and play its music.</div>
     <div class="gives"><span class="label">What Pro gives</span>
       <div><strong>Your other devices</strong><div class="count">Your phones find this computer on the network and play its music.</div></div>
       <div><strong>No ads on mobile, and Speed sound</strong><div class="count">Pro removes the banner on Android and iPhone and adds Speed sound there.</div></div>
-      <div><strong>One license, every device</strong><div class="count">Buy Pro once in the Android or iPhone app; its license key unlocks it here, on up to ${l.limit || 4} devices. Everything that shapes your sound stays free.</div></div>
+      <div><strong>One license, every device</strong><div class="count">${shop ? 'Buy Pro once; its license key unlocks it here, on up to ' + (l.limit || 4) + ' devices. A key bought on the website does not unlock Android; buy inside the Android app for that.' : 'Buy Pro once in the Android or iPhone app; its license key unlocks it here, on up to ' + (l.limit || 4) + ' devices.'} Everything that shapes your sound stays free.</div></div>
     </div>
+    ${shop ? '<div class="entry"><button class="button" id="buyPro">Buy Pro on softiva.app</button></div>' : ''}
     <div class="entry"><input id="keyBox" value="${esc(ui.keyDraft)}" placeholder="XCIT-XXXX-XXXX-XXXX-XXXX" maxlength="24" spellcheck="false" autocomplete="off" autocapitalize="characters" aria-label="License key"><button class="button" id="unlock" ${ui.licenseBusy || !keyComplete(ui.keyDraft) ? 'disabled' : ''}>${ui.licenseBusy ? 'Checking…' : 'Unlock Pro'}</button></div>
     ${ui.licenseMessage ? `<div class="bad" role="alert">${esc(ui.licenseMessage)}</div>` : ''}
   </div>`;
@@ -526,6 +528,7 @@ function wirePro(page) {
     box.onkeydown = (e) => { if (e.key === 'Enter' && keyComplete(box.value)) unlock(); };
     $('#unlock').onclick = unlock;
   }
+  if ($('#buyPro')) $('#buyPro').onclick = () => openWeb('#buy');
   if ($('#keyShow')) $('#keyShow').onclick = () => { ui.keyShown = !ui.keyShown; renderSettings(); };
   if ($('#recheck')) $('#recheck').onclick = async () => { ui.licenseBusy = true; renderSettings(); ui.license = await api('license_check'); ui.licenseBusy = false; ui.licenseMessage = ui.license.pro ? '' : 'Xciter still could not check your license. Try again when you are online.'; await loadShare(); renderSettings(); };
   if ($('#deactivate')) $('#deactivate').onclick = confirmDeactivate;
@@ -579,7 +582,7 @@ function confirmDeactivate() {
 
 /** Xciter's privacy policy, terms and support pages, in the browser. */
 function openWeb(which) {
-  const url = `https://softiva.app/xciter/${which}`;
+  const url = which.startsWith('#') ? `https://softiva.app/xciter${which}` : `https://softiva.app/xciter/${which}`;
   const opener = window.__TAURI__ && window.__TAURI__.opener;
   if (opener) opener.openUrl(url).catch(() => notice('Could not open the browser. Visit softiva.app/xciter yourself.'));
 }

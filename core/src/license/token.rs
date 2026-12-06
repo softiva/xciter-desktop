@@ -2,7 +2,8 @@
 
 use super::*;
 
-/// What the server signs: `{v:1, k, d, iat, exp, pro:true}`.
+/// What the server signs for the Player: `{v:1, k, d, iat, exp, pro:true}`. A token for Xciter DSP says `dsp:true` and has no `pro`:
+/// it reads as `pro: false` here, so it never unlocks the Player.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 pub struct Claims {
     /// Token format version; only 1 is accepted.
@@ -15,7 +16,8 @@ pub struct Claims {
     pub iat: u64,
     /// Expires at, in seconds since 1970.
     pub exp: u64,
-    /// Whether the token grants Pro; only Pro tokens are accepted.
+    /// Whether the token grants Pro; only Pro tokens are accepted. Missing means false.
+    #[serde(default)]
     pub pro: bool,
 }
 

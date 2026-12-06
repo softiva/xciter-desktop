@@ -55,7 +55,8 @@ They are built by GitHub Actions from release tags; [`docs/release.md`](docs/rel
 
 ## About Xciter Pro and the license server
 
-The desktop app is free. A license key bought in the Xciter mobile apps unlocks the network features by talking to Softiva's
+The desktop app is free. A license key bought in the Xciter mobile apps (or, once the web shop opens, on softiva.app: Settings has a
+Buy button, shown only when `WEB_SHOP_OPEN` in `core/src/license/config.rs` is true) unlocks the network features by talking to Softiva's
 license server. Requests to that server are signed with a **desktop key** that is not in this repository, so:
 
 - a build from this source runs and plays music, but it cannot use Softiva's license server;
