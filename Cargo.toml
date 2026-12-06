@@ -1,5 +1,5 @@
 [workspace]
-members = ["engine", "core", "app"]
+members = ["engine", "license-client", "core", "app"]
 resolver = "2"
 
 [profile.release]

@@ -8,7 +8,6 @@
 //!
 //! All the calls are made here in the core (never in the window), through the small `Http` trait, so the tests can
 //! put a fake server in its place. Nothing but a random device id, this computer's name and its platform is sent.
-use crate::sync::lock;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -19,8 +18,13 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Locks `mutex`, recovering the data if another thread panicked while holding it.
+pub(crate) fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 mod client;
 mod config;

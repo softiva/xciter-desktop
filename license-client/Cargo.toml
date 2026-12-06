@@ -1,0 +1,23 @@
+[package]
+name = "xciter-license"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The license client: a key bought elsewhere is entered here, the computer gets a token signed by the license server and
+# checks the signature itself. The Player (xciter-core) and Xciter DSP use the same code, so one set of tests holds both.
+# It makes no sound and opens no window: every call goes through the small `Http` trait, so the tests use a fake server.
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rand = "0.8"
+sha2 = "0.10"
+ureq = { version = "2", features = ["json"] }
+ed25519-dalek = "3"
+hmac = "0.12"
+gethostname = "0.5"
+
+[lints]
+workspace = true
