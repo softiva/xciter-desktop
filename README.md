@@ -18,7 +18,8 @@ Xciter plays the music you own and makes it sound better. This is the desktop ap
 
 | Folder | What is in it |
 |---|---|
-| `core/` | The player, sound engine (`dsp.rs`), library, sharing (`share.rs`, `remote.rs`) and license client (`license.rs`), with tests |
+| `engine/` | The sound engine (effects, equalizer, output stage, dither and profiles). It plays nothing, so it is shared with Xciter DSP; its golden tests hold the sound still |
+| `core/` | The player, library, sharing (`share.rs`, `remote.rs`) and license client (`license.rs`), with tests. It re-exports the engine as `dsp`, `dither` and `sound` |
 | `app/` | The Tauri shell: windows, commands and packaging |
 | `ui/` | The interface (plain HTML, CSS and JavaScript, no build step) |
 
@@ -65,8 +66,8 @@ Forks are welcome to point the license client at their own server (`LicenseConfi
 
 ## Contributing
 
-Issues and pull requests are welcome. Keep changes small and include tests for anything in `core/`. The sound engine matches
-the mobile apps line for line, so changes to `core/src/dsp.rs` or `dither.rs` must be discussed first.
+Issues and pull requests are welcome. Keep changes small and include tests for anything in `core/` or `engine/`. The sound engine matches
+the mobile apps line for line, so changes to `engine/src/dsp/` or `engine/src/dither.rs` must be discussed first.
 
 ## License
 

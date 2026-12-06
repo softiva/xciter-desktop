@@ -1,6 +1,6 @@
 //! Renders audio through Xciter's sound, offline, for the website's before-and-after clips.
 //!
-//! `cargo run --release -p xciter-core --example render -- <profile> <rate> <in.f32> <out.f32>`
+//! `cargo run --release -p xciter-sound --example render -- <profile> <rate> <in.f32> <out.f32>`
 //!
 //! `<profile>` is `gentle`, `signature` or `bold`; the sound is the app's defaults with that profile (flat equalizer, Headroom
 //! on). Input and output are raw interleaved stereo 32-bit float, little endian (ffmpeg's `f32le`). The output has the input's
@@ -9,8 +9,8 @@
 use std::error::Error;
 use std::fs;
 
-use xciter_core::dsp::{EffectsChain, GraphicEq, OutputStage};
-use xciter_core::sound::Sound;
+use xciter_sound::dsp::{EffectsChain, GraphicEq, OutputStage};
+use xciter_sound::sound::Sound;
 
 /// Frames handed to the equalizer and output stage at a time.
 const BLOCK: usize = 1024;

@@ -6,6 +6,8 @@ publish = false
 
 # The player itself: no window, so all of it can be tested from the command line.
 [dependencies]
+# The sound engine, re-exported from `lib.rs` so `xciter_core::dsp`, `dither` and `sound` still exist.
+xciter-sound = { path = "../engine" }
 symphonia = { version = "0.5", features = ["all"] }
 cpal = "0.15"
 rtrb = "0.3"
@@ -26,11 +28,6 @@ gethostname = "0.5"
 ureq = { version = "2", features = ["json"] }
 ed25519-dalek = "3"
 hmac = "0.12"
-
-# The website's clip renderer carries its own tests.
-[[example]]
-name = "render"
-test = true
 
 [lints]
 workspace = true

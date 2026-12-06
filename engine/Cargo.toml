@@ -1,0 +1,19 @@
+[package]
+name = "xciter-sound"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Xciter's sound: the effects, the equalizer, the output stage, the dither and the profiles. Nothing here plays or opens a
+# device, so the Player and Xciter DSP use the same code and one set of tests holds the sound still.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Renders a file through a profile without a sound card (the website's before-and-after clips use it).
+[[example]]
+name = "render"
+test = true
+
+[lints]
+workspace = true

@@ -4,12 +4,12 @@ mod common;
 
 use common::{check, check_close, fingerprint, signal, Fnv};
 use std::collections::BTreeMap;
-use xciter_core::dither::Dither;
-use xciter_core::dsp::{
+use xciter_sound::dither::Dither;
+use xciter_sound::dsp::{
     EffectSettings, EffectsChain, GraphicEq, OriginalMatch, OutputStage, SpectrumMeter, AIR_HZ,
     BANDS, BASS_AIR_HZ, BASS_BAND_HZ, CURVES, EXCITER_HZ, PRESETS,
 };
-use xciter_core::sound::{Sound, PROFILES};
+use xciter_sound::sound::{Sound, PROFILES};
 
 const RATES: [usize; 2] = [44_100, 48_000];
 const SECONDS: f64 = 0.75;
