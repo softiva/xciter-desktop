@@ -1056,12 +1056,11 @@ renderSound = keepsScroll(renderSound); renderSettings = keepsScroll(renderSetti
 // The words and places of the steps are in this one table; their order, and when the tour shows, are decided in the core (tour.rs).
 
 /** The id of the news in this release. Change it, and NEWS, when a release has something to tell; leave NEWS empty when it has not. Each id is shown once. */
-const NEWS_ID = '2026-12';
+const NEWS_ID = '2026-12-b';
 /** What's new in this release, 2 to 4 items: a short title and a line. */
 const NEWS = [
-  ['Headroom and Original sound', 'Headroom is on the Playing page, and the spectrum shows what it does. Original sound plays the song untouched, with your settings kept.'],
-  ['Media keys and Open with', 'Your keyboard’s media keys and the system’s Now Playing controls work, and Open with Xciter plays a song on its own.'],
-  ['Finding your devices', 'Finding your other devices on the network is steadier, and Settings says what it is doing.'],
+  ['Cleaner bass', 'Virtual bass is gentler now and works the same way as in the phone apps, so it stays clear on small and car speakers. Your music is no longer turned down for it.'],
+  ['Original sound', 'The switch that plays the song untouched has a new name. It was called Audiophile.'],
 ];
 const newsId = () => (NEWS.length ? NEWS_ID : '');
 
