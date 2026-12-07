@@ -56,13 +56,18 @@ fn render(input: &[[f32; 2]], rate: f64, sound: &Sound) -> Vec<[f32; 2]> {
 }
 
 fn read_frames(bytes: &[u8]) -> Result<Vec<[f32; 2]>, String> {
-    if !bytes.len().is_multiple_of(8) {
+    let (frames, rest) = bytes.as_chunks::<8>();
+    if !rest.is_empty() {
         return Err("the input is not whole stereo f32 frames".into());
     }
-    let sample = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-    Ok(bytes
-        .chunks_exact(8)
-        .map(|frame| [sample(&frame[..4]), sample(&frame[4..])])
+    Ok(frames
+        .iter()
+        .map(|&[a, b, c, d, e, f, g, h]| {
+            [
+                f32::from_le_bytes([a, b, c, d]),
+                f32::from_le_bytes([e, f, g, h]),
+            ]
+        })
         .collect())
 }
 
