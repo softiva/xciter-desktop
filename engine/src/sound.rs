@@ -32,16 +32,16 @@ pub struct Mix {
 }
 
 impl Mix {
-    /// The fixed profiles. Exciter %, virtual bass % (dB x 10) and Crystalizer %: Gentle 10/10/5, Signature 30/30/15, Bold 50/50/25;
+    /// The fixed profiles. Exciter %, virtual bass % (dB x 10) and Crystalizer %: Gentle 10/10/5, Signature 30/20/15, Bold 50/30/25;
     /// processes from, harmonics from, bass band from, bass harmonics above: Gentle 3.5 kHz/10 kHz/50 Hz/120 Hz, Signature 2.5 kHz/8 kHz/40 Hz/100 Hz,
     /// Bold 1.5 kHz/6 kHz/30 Hz/80 Hz. Custom starts at 0/0/0 with Signature's frequencies.
     pub fn named(profile: &str) -> Self {
         let (amount, start_hz, air_hz, bass_db, bass_band_hz, bass_air_hz, crystal) = match profile
         {
             "gentle" => (0.10, 3500.0, 10000.0, 1.0, 50.0, 120.0, 0.05),
-            "bold" => (0.50, 1500.0, 6000.0, 5.0, 30.0, 80.0, 0.25),
+            "bold" => (0.50, 1500.0, 6000.0, 3.0, 30.0, 80.0, 0.25),
             "custom" => (0.0, 2500.0, 8000.0, 0.0, 40.0, 100.0, 0.0),
-            _ => (0.30, 2500.0, 8000.0, 3.0, 40.0, 100.0, 0.15),
+            _ => (0.30, 2500.0, 8000.0, 2.0, 40.0, 100.0, 0.15),
         };
         Self {
             exciter_on: true,
@@ -55,12 +55,21 @@ impl Mix {
             crystal,
         }
     }
-    /// A named profile as version 0.3.0 and before had it, where that differs from now: Signature and Bold had 20 % virtual bass.
-    fn earlier(profile: &str) -> Option<Self> {
-        matches!(profile, "signature" | "bold").then(|| Self {
-            bass_db: 2.0,
-            ..Self::named(profile)
-        })
+    /// A named profile with the virtual bass it had before today's, where that differs: Signature had 2 dB, then 3; Bold had 2 dB, then 5.
+    fn earlier(profile: &str) -> Vec<Self> {
+        let before: &[f32] = match profile {
+            "signature" => &[2.0, 3.0],
+            "bold" => &[2.0, 5.0],
+            _ => &[],
+        };
+        before
+            .iter()
+            .filter(|bass_db| **bass_db != Self::named(profile).bass_db)
+            .map(|bass_db| Self {
+                bass_db: *bass_db,
+                ..Self::named(profile)
+            })
+            .collect()
     }
     /// The same within what a slider can tell apart (a level that went through the screen and back is not an edit).
     fn same(&self, other: &Mix) -> bool {
@@ -337,7 +346,7 @@ impl Sound {
         let has_profile = value.get("profile").is_some();
         let mut sound: Sound = serde_json::from_value(value).ok()?;
         let live = sound.mix();
-        let was = |name: &str| Mix::earlier(name).is_some_and(|old| live.same(&old));
+        let was = |name: &str| Mix::earlier(name).iter().any(|old| live.same(old));
         if !has_profile {
             sound.profile = "signature".into();
             for name in ["gentle", "signature", "bold"] {
@@ -380,7 +389,7 @@ mod tests {
                 s.bass_band_hz,
                 s.bass_air_hz
             ),
-            ("signature", 0.30, 3.0, 0.15, 2500.0, 8000.0, 40.0, 100.0)
+            ("signature", 0.30, 2.0, 0.15, 2500.0, 8000.0, 40.0, 100.0)
         );
         assert_eq!((s.even, s.dither), (0.0, true));
         let e = s.effects();
@@ -401,8 +410,8 @@ mod tests {
         // amount, processes from, harmonics from, bass dB, bass band from, bass harmonics above, Crystalizer
         let table = [
             ("gentle", 0.10, 3500.0, 10000.0, 1.0, 50.0, 120.0, 0.05),
-            ("signature", 0.30, 2500.0, 8000.0, 3.0, 40.0, 100.0, 0.15),
-            ("bold", 0.50, 1500.0, 6000.0, 5.0, 30.0, 80.0, 0.25),
+            ("signature", 0.30, 2500.0, 8000.0, 2.0, 40.0, 100.0, 0.15),
+            ("bold", 0.50, 1500.0, 6000.0, 3.0, 30.0, 80.0, 0.25),
             ("custom", 0.0, 2500.0, 8000.0, 0.0, 40.0, 100.0, 0.0),
         ];
         for (name, amount, start, air, bass_db, band, keep, crystal) in table {
@@ -531,9 +540,9 @@ mod tests {
         s.select_profile("bold");
         edit(&mut s, |s| s.amount = 1.0); // goes to Custom, Bold is untouched
         s.select_profile("bold");
-        assert_eq!((s.amount, s.bass_db, s.crystal), (0.5, 5.0, 0.25));
+        assert_eq!((s.amount, s.bass_db, s.crystal), (0.5, 3.0, 0.25));
         s.select_profile("custom");
-        assert_eq!((s.amount, s.bass_db, s.crystal), (1.0, 5.0, 0.25));
+        assert_eq!((s.amount, s.bass_db, s.crystal), (1.0, 3.0, 0.25));
         // Choosing the very values of a named profile by hand is not an edit.
         s.select_profile("signature");
         edit(&mut s, |s| s.amount = 0.3);
@@ -683,7 +692,7 @@ mod tests {
         let signature = Sound::from_saved(br#"{"exciter_on":true,"amount":0.3,"start_hz":2500.0,"air_hz":8000.0,"bass_on":true,"bass_db":2.0,"bass_band_hz":40.0,"bass_air_hz":100.0,"crystal":0.15}"#).unwrap();
         assert_eq!(
             (signature.profile.as_str(), signature.bass_db),
-            ("signature", 3.0)
+            ("signature", 2.0)
         );
         // The same three levels with the old default frequencies (1.5 kHz) are no longer Signature.
         let old_default = Sound::from_saved(br#"{"profile":"signature","amount":0.3,"start_hz":1500.0,"bass_db":2.0,"crystal":0.15}"#).unwrap();
@@ -709,22 +718,28 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_signature_or_bold_takes_the_raised_bass_and_custom_does_not() {
-        for (name, bass_db) in [("signature", 3.0), ("bold", 5.0)] {
-            let mut old = Sound::default();
-            old.select_profile(name);
-            old.bass_db = 2.0;
-            let s = Sound::from_saved(&serde_json::to_vec(&old).unwrap()).unwrap();
-            assert_eq!((s.profile.as_str(), s.bass_db), (name, bass_db), "{name}");
+    fn a_saved_signature_or_bold_takes_the_new_bass_and_custom_does_not() {
+        for (name, now, before) in [("signature", 2.0, [2.0, 3.0]), ("bold", 3.0, [2.0, 5.0])] {
+            for bass_db in before {
+                let mut old = Sound::default();
+                old.select_profile(name);
+                old.bass_db = bass_db;
+                let s = Sound::from_saved(&serde_json::to_vec(&old).unwrap()).unwrap();
+                assert_eq!(
+                    (s.profile.as_str(), s.bass_db),
+                    (name, now),
+                    "{name} {bass_db}"
+                );
+            }
         }
         // The same values chosen by hand are the person's own.
         let mut own = Sound::default();
         own.select_profile("signature");
         own.profile = "custom".into();
-        own.bass_db = 2.0;
+        own.bass_db = 3.0;
         own.custom = own.mix();
         let s = Sound::from_saved(&serde_json::to_vec(&own).unwrap()).unwrap();
-        assert_eq!((s.profile.as_str(), s.bass_db), ("custom", 2.0));
+        assert_eq!((s.profile.as_str(), s.bass_db), ("custom", 3.0));
     }
 
     #[test]
