@@ -262,20 +262,28 @@ fn amount_and_frequency_snap_to_what_is_offered() {
     assert_eq!(ex(f32::NAN, 3500.0).exciter, 0.0);
 }
 
+/// Virtual bass only adds harmonics: the note itself is neither lifted nor turned down, whatever the slider says.
 #[test]
-fn bass_lifts_its_band_by_what_the_slider_says() {
+fn bass_does_not_boost_its_band_or_turn_it_down() {
     let s = EffectSettings::new(0.0, 2500.0, 6.0, true);
-    let (input, dry) = (0.05, 0.05 * s.pre_gain() as f64);
-    assert!(
-        (dry * 10f64.powf(6.0 * BASS_BELL as f64 / 20.0) - level(&run(s, 80.0, input), 80.0)).abs()
-            <= dry * 0.03
-    );
+    assert!((0.05 - level(&run(s, 80.0, 0.05), 80.0)).abs() <= 0.05 * 0.03);
+}
+
+#[test]
+fn the_song_keeps_its_level_whatever_the_bass_slider_says() {
+    for db in [1.0, 3.0, 5.0, 10.0] {
+        let s = EffectSettings::new(0.0, 2500.0, db, true);
+        assert!(
+            (0.05 - level(&run(s, 1000.0, 0.05), 1000.0)).abs() <= 0.05 * 0.02,
+            "bass {db}"
+        );
+    }
 }
 
 #[test]
 fn bass_leaves_the_mids_and_treble_alone() {
     let s = EffectSettings::new(0.0, 2500.0, 10.0, true);
-    let dry = 0.05 * s.pre_gain() as f64;
+    let dry = 0.05;
     assert!((dry - level(&run(s, 3000.0, 0.05), 3000.0)).abs() <= dry * 0.02);
     assert!(
         level(&run(s, 25.0, 0.05), 25.0) < dry * 1.5,
@@ -296,7 +304,7 @@ fn only_part_of_the_bass_boost_comes_off_the_song() {
 fn bass_adds_overtones() {
     let s = EffectSettings::new(0.0, 2500.0, 10.0, true);
     let out = run(s, 55.0, 0.1);
-    let dry = 0.1 * s.pre_gain() as f64;
+    let dry = 0.1;
     assert!(
         level(&out, 110.0) > dry * 0.15,
         "110 Hz: {}",
@@ -318,14 +326,14 @@ fn bass_adds_overtones() {
 #[test]
 fn bass_leaves_the_mids_without_overtones_of_their_own() {
     let s = EffectSettings::new(0.0, 2500.0, 10.0, true);
-    assert!(level(&run(s, 1000.0, 0.1), 2000.0) < 0.1 * s.pre_gain() as f64 * 0.002);
+    assert!(level(&run(s, 1000.0, 0.1), 2000.0) < 0.1 * 0.002);
 }
 
 #[test]
-fn bass_eases_off_rather_than_clipping() {
+fn bass_never_clips_a_loud_note() {
     let out = run(EffectSettings::new(0.0, 2500.0, 10.0, true), 80.0, 1.0);
     let peak = out[RATE..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
-    assert!(peak <= KNEE + 0.001, "under the limiter's knee: {peak}");
+    assert!(peak < 1.0, "never clips: {peak}");
 }
 
 #[test]
@@ -338,7 +346,7 @@ fn bass_comes_back_after_a_peak() {
         let mut r = l;
         chain.process(&mut l, &mut r, true);
     }
-    let (input, dry) = (0.05, 0.05 * s.pre_gain() as f64);
+    let input = 0.05;
     let tail: Vec<f32> = (0..RATE * 2)
         .map(|i| {
             let mut l = (input * (2.0 * PI * 80.0 * i as f64 / RATE as f64).sin()) as f32;
@@ -347,9 +355,9 @@ fn bass_comes_back_after_a_peak() {
             l
         })
         .collect();
-    assert!(
-        (dry * 10f64.powf(10.0 * BASS_BELL as f64 / 20.0) - level(&tail, 80.0)).abs() <= dry * 0.1
-    );
+    // The note is back at its own level, and its overtones with it.
+    assert!((input - level(&tail, 80.0)).abs() <= input * 0.1);
+    assert!(level(&tail, 160.0) > input * 0.1);
 }
 
 #[test]
@@ -609,7 +617,7 @@ fn crystalizer_takes_its_headroom_off_the_input_when_headroom_is_on() {
 // ---- Clipping guard ----
 
 /// Loudest output sample and how many samples the limiter had to bend, for a loud three-tone with every effect up and headroom off.
-fn loud_run(s: EffectSettings, amplitude: f64) -> (f64, f64) {
+fn loud_run(s: EffectSettings, amplitude: f64, ceiling: f64) -> (f64, f64) {
     let mut chain = EffectsChain::new(RATE as f64);
     chain.configure(s);
     let (mut peak, mut bent) = (0.0f64, 0.0f64);
@@ -625,7 +633,7 @@ fn loud_run(s: EffectSettings, amplitude: f64) -> (f64, f64) {
             continue;
         }
         peak = peak.max(l.abs() as f64);
-        if l.abs() > KNEE + 1e-3 {
+        if l.abs() as f64 > ceiling + 1e-3 {
             bent += 1.0;
         }
     }
@@ -634,18 +642,18 @@ fn loud_run(s: EffectSettings, amplitude: f64) -> (f64, f64) {
 
 #[test]
 fn exciter_and_bass_back_off_instead_of_pushing_a_peak_into_the_limiter() {
-    let (peak, bent) = loud_run(
-        settings(1.0, 1500.0, 10.0, false, 0.0, 8000.0, 40.0, 100.0, 0.0),
-        0.88,
-    );
-    assert_eq!(bent, 0.0, "peak {peak}, samples past the knee");
-    assert!(peak <= KNEE as f64 + 1e-3, "peak {peak}");
+    let all = settings(1.0, 1500.0, 10.0, false, 0.0, 8000.0, 40.0, 100.0, 0.0);
+    // The sum stays under the ceiling as it is made; the bass share of the turn-down is given back after it, and the output limiter has the rest.
+    let ceiling = KNEE as f64 * all.bass_makeup();
+    let (peak, bent) = loud_run(all, 0.88, ceiling);
+    assert_eq!(bent, 0.0, "peak {peak}, samples past the ceiling");
 }
 
 #[test]
 fn the_guard_leaves_quiet_music_fully_enhanced() {
     let exciter = settings(1.0, 1500.0, 0.0, false, 0.0, 8000.0, 40.0, 100.0, 0.0);
-    assert!(loud_run(exciter, 0.3).0 > loud_run(EffectSettings::off(), 0.3).0 + 0.004);
+    let knee = KNEE as f64;
+    assert!(loud_run(exciter, 0.3, knee).0 > loud_run(EffectSettings::off(), 0.3, knee).0 + 0.004);
 }
 
 // ---- Equalizer, output stage and Compare ----
@@ -726,11 +734,14 @@ fn virtual_bass_is_heard_on_a_loud_master_with_headroom_off() {
                 l
             })
             .collect();
-        // Against the 1 kHz tone, which the bass leaves alone: the low note is lifted and its overtones are there.
+        // Against the 1 kHz tone, which the bass leaves alone: the low note is not lifted (that is the equalizer's job) and its overtones are there.
         let reference = level_at(&out, 1000.0, RATE);
         let lift = 20.0 * (level_at(&out, 60.0, RATE) / reference / (0.47 / 0.51)).log10();
         let overtone = level_at(&out, 120.0, RATE) / reference;
-        assert!(lift > 2.0, "headroom {headroom}: low note lifted {lift} dB");
+        assert!(
+            lift.abs() < 1.0,
+            "headroom {headroom}: low note changed {lift} dB"
+        );
         assert!(
             overtone > 0.05,
             "headroom {headroom}: 120 Hz overtone {overtone}"

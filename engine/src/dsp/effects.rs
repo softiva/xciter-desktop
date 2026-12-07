@@ -46,6 +46,8 @@ pub struct EffectsChain {
     pub(super) span: usize,
     pub(super) harmonic_decay: f64,
     pub(super) pre: f32,
+    /// What the bass share of the turn-down is given back as, at the end of the chain.
+    pub(super) makeup: f64,
     pub(super) left: Channel,
     pub(super) right: Channel,
     pub(super) harmonic_low: Biquad,
@@ -87,6 +89,7 @@ impl EffectsChain {
             span,
             harmonic_decay: (-1.0 / (HARMONIC_RELEASE_S * rate)).exp(),
             pre: 1.0,
+            makeup: 1.0,
             left: Channel {
                 air,
                 ..Channel::default()
@@ -141,6 +144,7 @@ impl EffectsChain {
     pub fn configure(&mut self, next: EffectSettings) {
         self.settings = next;
         self.pre = next.pre_gain();
+        self.makeup = next.bass_makeup();
         let rate = self.rate;
         let top = (rate * 0.20).min(EXCITER_SOURCE_TOP_HZ);
         for c in [&mut self.left, &mut self.right] {
@@ -312,11 +316,11 @@ impl EffectsChain {
         let gain = self.eased.next(room.max(0.0));
         let at = self.at;
         let (old_l, old_r) = (self.music_l[at], self.music_r[at]);
-        let y_l = old_l + gain * (self.exciter_l[at] + self.bass_l[at]);
-        let y_r = old_r + gain * (self.exciter_r[at] + self.bass_r[at]);
+        let y_l = (old_l + gain * (self.exciter_l[at] + self.bass_l[at])) * self.makeup;
+        let y_r = (old_r + gain * (self.exciter_r[at] + self.bass_r[at])) * self.makeup;
         let mut mix = 0.0f64;
-        mix += old_l;
-        mix += old_r;
+        mix += old_l * self.makeup;
+        mix += old_r * self.makeup;
         self.music = mix / 2.0;
         self.music_l[at] = a.x;
         self.music_r[at] = b.x;

@@ -60,8 +60,9 @@ pub fn even_gain_db(level_db: f64, strength: f32) -> f64 {
 pub const BASS_MAX_DB: f32 = 10.0;
 pub(super) const BASS_HZ: f64 = 80.0;
 pub(super) const BASS_Q: f64 = 0.8;
-/// 60 % of what it was (0.6) since the bass distorted in the car (2026-12-07).
-pub(super) const BASS_BELL: f32 = 0.36;
+/// How much of the slider's boost the 80 Hz bell gives: none, as in the phone apps. Virtual bass only adds harmonics, the way the exciter does
+/// higher up; boosting a frequency is the equalizer's job.
+pub(super) const BASS_BELL: f32 = 0.0;
 pub(super) const HARMONIC_HIGH_HZ: f64 = 90.0;
 pub(super) const HARMONIC_TOP_HZ: f64 = 500.0;
 /// "Bass band from": the low edge of the band the harmonics are made from. "Bass harmonics from": the
@@ -73,13 +74,14 @@ pub const BASS_AIR_HZ: [f32; 4] = [80.0, 100.0, 120.0, 150.0];
 pub const BASS_BAND_DEFAULT_HZ: f32 = 40.0;
 /// Where the bass harmonics start unless chosen otherwise, in Hz.
 pub const BASS_AIR_DEFAULT_HZ: f32 = 100.0;
-/// 60 % of what it was (1.0), for the same reason.
-pub(super) const HARMONIC_MAX: f32 = 0.6;
+/// Level of the harmonics against their band at full slider, as in the phone apps. With no bell they are all the bass there is.
+pub(super) const HARMONIC_MAX: f32 = 2.4;
 pub(super) const HARMONIC_2: f64 = 0.6;
 pub(super) const HARMONIC_3: f64 = 0.45;
 pub(super) const HARMONIC_4: f64 = 0.25;
 pub(super) const HARMONIC_RELEASE_S: f64 = 0.080;
-/// Share of the boost taken off the whole song, so kicks have room to get bigger.
+/// Share of the boost taken off the whole song while the effects are made, so the harmonics have room; it is given back at the end of the
+/// chain, so virtual bass never makes anything else quieter (the output limiter catches any peak).
 pub(super) const BASS_HEADROOM: f32 = 0.4;
 /// The added bass and exciter ease off so the sum stays under this; the song itself is never turned down for it.
 pub(super) const BASS_CEILING: f64 = KNEE as f64;
@@ -200,6 +202,10 @@ impl EffectSettings {
     /// Whether any effect changes the sound.
     pub fn active(&self) -> bool {
         self.exciter > 0.0 || self.bass_db > 0.0 || self.even > 0.0 || self.crystal > 0.0
+    }
+    /// What the bass share of the turn-down is given back as, at the end of the chain.
+    pub fn bass_makeup(&self) -> f64 {
+        10f64.powf((self.bass_db * BASS_HEADROOM / 20.0) as f64)
     }
     /// Input scale: room for the exciter on the worst measured master, the Crystalizer's boost, and part of the bass boost.
     /// The bass's share is taken even with headroom off: what virtual bass adds only goes in where it fits, and a loud master
