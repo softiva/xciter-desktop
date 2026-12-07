@@ -8,7 +8,7 @@ Xciter plays the music you own and makes it sound better. This is the desktop ap
 ## What it does
 
 - Plays FLAC, MP3, AAC, ALAC, WAV and more, with a library, albums, artists, playlists and a queue
-- An exciter, virtual bass, a Crystalizer, Even out, a 31-band equalizer with presets, Headroom, and Audiophile (only the original audio, with your settings kept)
+- An exciter, virtual bass, a Crystalizer, Even out, a 31-band equalizer with presets, Headroom, and Original sound (plays the song untouched, with your settings kept)
 - Media keys and the system's Now Playing controls (macOS, Windows, Linux), and Open with Xciter: a song opened from your file manager plays on its own
 - A short first-run tour (Settings, "Show the tour again") and a one-screen What's new after updates
 - No account and no analytics; your music and settings stay on your computer

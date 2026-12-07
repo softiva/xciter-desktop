@@ -126,7 +126,7 @@ function headroomDb(snd) {
 
 function heardWords() {
   const snd = ui.sound || {};
-  if (snd.audiophile) return 'Audiophile: original audio only';
+  if (snd.audiophile) return 'Original sound: nothing added';
   const headroom = headroomDb(snd) > 0 ? `Headroom −${headroomDb(snd).toFixed(1)} dB` : '';
   if (!snd.effects_on) return headroom ? `All effects are off · ${headroom}` : 'All effects are off';
   const on = [];
@@ -156,7 +156,7 @@ function soundChips() {
     + chip('headroomP', snd.headroom, snd.headroom ? 'Headroom on' : 'Headroom off', 'Headroom on or off', rest)
     + '<span class="spacer"></span>'
     // Only the original audio plays; everything else is kept, not heard.
-    + chip('audiophileP', snd.audiophile, snd.audiophile ? 'Audiophile on' : 'Audiophile off', 'Audiophile, only the original audio, on or off') + '</div>';
+    + chip('audiophileP', snd.audiophile, snd.audiophile ? 'Original sound on' : 'Original sound off', 'Original sound, plays the song untouched, on or off') + '</div>';
 }
 
 function redrawSoundChips() {
@@ -1059,7 +1059,7 @@ renderSound = keepsScroll(renderSound); renderSettings = keepsScroll(renderSetti
 const NEWS_ID = '2026-12';
 /** What's new in this release, 2 to 4 items: a short title and a line. */
 const NEWS = [
-  ['Headroom and Audiophile', 'Headroom is on the Playing page, and the spectrum shows what it does. Audiophile plays only the original audio, with your settings kept.'],
+  ['Headroom and Original sound', 'Headroom is on the Playing page, and the spectrum shows what it does. Original sound plays the song untouched, with your settings kept.'],
   ['Media keys and Open with', 'Your keyboard’s media keys and the system’s Now Playing controls work, and Open with Xciter plays a song on its own.'],
   ['Finding your devices', 'Finding your other devices on the network is steadier, and Settings says what it is doing.'],
 ];
@@ -1070,7 +1070,7 @@ const TOUR_STEPS = {
   welcome: { page: 'playing', title: 'Welcome to Xciter', text: 'Your own music, with an exciter that gives it bite and air. This is a one-minute look around. You can skip it at any time.' },
   add_music: { page: 'library', target: '#add, #addEmpty', title: 'Add your music', text: 'Xciter reads your music where it is: nothing is copied or moved. Choose a folder with Add folder.' },
   play: { page: 'library', target: '#page .song, #rail [data-page="library"]', title: 'Play a song', text: 'Click any song to play it. It plays through Xciter’s sound, which is the part you can change. You can also open a song from your file manager with Open with Xciter.' },
-  controls: { page: 'playing', target: '#spectrumCard .chips', title: 'Shape what you hear', text: 'Effects, Headroom and Audiophile are right under the spectrum. Audiophile plays only the original audio, so turn it on and off while a song plays and hear what Xciter adds.', audiophile: true },
+  controls: { page: 'playing', target: '#spectrumCard .chips', title: 'Shape what you hear', text: 'Effects, Headroom and Original sound are right under the spectrum. Original sound plays the song untouched, so turn it on and off while a song plays and hear what Xciter adds.', audiophile: true },
   sound: { page: 'sound', target: '#rail [data-page="sound"]', title: 'Tone and Studio', text: 'Choose Gentle, Signature or Bold, or shape the equalizer yourself.' },
   lists: { page: 'playlists', target: '#rail [data-page="playlists"]', title: 'Library and Playlists', text: 'Library holds every song, album and artist. Playlists keep the songs you choose, in the order you like.' },
   settings_and_pro: { page: 'settings', target: '#page .card.pro', title: 'Settings and Pro', text: 'Appearance, music folders and your other devices are in Settings. Pro lets your phones find this computer and play its music; every sound feature stays free.' },
@@ -1104,7 +1104,7 @@ function drawTour(name, def) {
   }
   const last = tour.at === tour.steps.length - 1, card = $('#tourCard');
   card.innerHTML = `<div class="count">${tour.at + 1} of ${tour.steps.length}</div><h2 id="tourTitle">${esc(def.title)}</h2><p>${esc(def.text)}</p>`
-    + (def.audiophile ? `<button class="button quiet wide" id="tourAudio">${ui.sound.audiophile ? 'Audiophile is on: turn it off' : 'Turn Audiophile on'}</button>` : '')
+    + (def.audiophile ? `<button class="button quiet wide" id="tourAudio">${ui.sound.audiophile ? 'Original sound is on: turn it off' : 'Turn Original sound on'}</button>` : '')
     + `<div class="end">${last ? '' : '<button class="text-action" id="tourSkip">Skip</button>'}<span class="spacer"></span>${tour.at ? '<button class="button quiet" id="tourBack">Back</button>' : ''}<button class="button" id="tourNext">${last ? 'Done' : 'Next'}</button></div>`
     + (last ? '<button class="text-action wide" id="tourPro">Look at Xciter Pro</button>' : '');
   $('#tourNext').onclick = () => (last ? endTour() : tourStep(tour.steps[tour.at + 1]));
