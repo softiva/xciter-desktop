@@ -71,7 +71,7 @@ impl Renderer {
             right: vec![0.0; BLOCK],
             dry_left: vec![0.0; BLOCK],
             dry_right: vec![0.0; BLOCK],
-            matcher: OriginalMatch::with_delay(rate, 0.010),
+            matcher: OriginalMatch::with_delay(rate, xciter_sound::dsp::EFFECTS_LATENCY_S + 0.005),
         }
     }
 
@@ -121,7 +121,7 @@ impl Renderer {
         self.eq = GraphicEq::new(r);
         self.stage = OutputStage::new(r);
         self.meter = SpectrumMeter::new(r);
-        self.matcher = OriginalMatch::with_delay(r, 0.010);
+        self.matcher = OriginalMatch::with_delay(r, xciter_sound::dsp::EFFECTS_LATENCY_S + 0.005);
         self.applied = SoundSnapshot::default();
         if self.deck.is_some() {
             let (plan, position, playing) = (self.plan.clone(), self.position, self.wanted_playing);

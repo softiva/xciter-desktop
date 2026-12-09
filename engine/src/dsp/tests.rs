@@ -266,7 +266,71 @@ fn amount_and_frequency_snap_to_what_is_offered() {
 #[test]
 fn bass_does_not_boost_its_band_or_turn_it_down() {
     let s = EffectSettings::new(0.0, 2500.0, 6.0, true);
-    assert!((0.05 - level(&run(s, 80.0, 0.05), 80.0)).abs() <= 0.05 * 0.03);
+    // 5 %: the three narrow bands add a trace of the note itself, a little out of step with it (0.3 dB on a pure 80 Hz tone).
+    assert!((0.05 - level(&run(s, 80.0, 0.05), 80.0)).abs() <= 0.05 * 0.05);
+}
+
+/// Two bass notes together (a kick over a bass line) must not make tones that are not in the music. One wide band made
+/// 73 % of what it added out of such tones for 55 + 73 Hz; three narrow bands make 37 %.
+#[test]
+fn two_bass_notes_together_make_few_tones_that_are_not_overtones_of_them() {
+    let rate = 44100.0;
+    let count = rate as usize * 4;
+    let hold = (HARMONIC_HOLD_S * rate).round() as usize;
+    let lag = (BASS_LOOK_AHEAD_S * rate).round() as usize;
+    let notes = [55.0f64, 73.0];
+    let mut chain = EffectsChain::new(rate);
+    chain.configure(settings(
+        0.0, 2500.0, 3.0, true, 0.0, 8000.0, 30.0, 80.0, 0.0,
+    ));
+    let input: Vec<f32> = (0..count)
+        .map(|i| {
+            notes
+                .iter()
+                .map(|n| 0.15 * (2.0 * PI * n * i as f64 / rate).sin())
+                .sum::<f64>() as f32
+        })
+        .collect();
+    let added: Vec<f64> = input
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| {
+            let (mut l, mut r) = (x, x);
+            chain.process(&mut l, &mut r, false);
+            // The bass is `HARMONIC_HOLD_S` ahead of the music it is added to, so line the music up with what came out.
+            let from = i as isize - (hold + lag) as isize;
+            l as f64
+                - if from >= 0 {
+                    input[from as usize] as f64
+                } else {
+                    0.0
+                }
+        })
+        .collect();
+    // Whole seconds, so every tone sits on a bin.
+    let window = &added[rate as usize..rate as usize * 3];
+    let size = window.len() as f64;
+    let total = window.iter().map(|v| v * v).sum::<f64>() / size;
+    let mut tones: Vec<f64> = notes
+        .iter()
+        .flat_map(|n| (2..=4).map(move |k| n * k as f64))
+        .collect();
+    tones.dedup();
+    let overtones: f64 = tones
+        .iter()
+        .map(|hz| {
+            let k = 2.0 * (2.0 * PI * hz / rate).cos();
+            let (mut s1, mut s2) = (0.0f64, 0.0f64);
+            for v in window {
+                let s0 = v + k * s1 - s2;
+                s2 = s1;
+                s1 = s0;
+            }
+            2.0 * (s1 * s1 + s2 * s2 - k * s1 * s2) / (size * size)
+        })
+        .sum();
+    assert!(total > 0.0);
+    assert!(1.0 - overtones / total < 0.5, "{}", 1.0 - overtones / total);
 }
 
 #[test]

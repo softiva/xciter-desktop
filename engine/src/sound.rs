@@ -797,7 +797,8 @@ mod tests {
         s.effects_on = false;
         assert!(!s.effects().active());
         let off = run(&s);
-        let delay = (0.005f64 * rate).round() as usize;
+        let delay =
+            (0.005f64 * rate).round() as usize + (dsp::HARMONIC_HOLD_S * rate).round() as usize;
         for i in delay..input.len() {
             let x = input[i - delay];
             assert_eq!(

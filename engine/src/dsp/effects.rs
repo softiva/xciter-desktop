@@ -31,6 +31,86 @@ pub(super) struct Made {
     pub(super) lift: f64,
 }
 
+/// The overtones of the bass range, made band by band. The range is split into three bands by steep crossovers (8th-order
+/// Linkwitz-Riley, with the all-pass that keeps the low band in step), and each band is divided by its own level, shaped
+/// (Chebyshev 2nd to 4th) and added to the others.
+pub(super) struct BandShapers {
+    /// Six filters of four stages each: low and high of the first split, the low band's all-pass for the second split,
+    /// then the second split.
+    filters: [Biquad; 24],
+    envelope: [f64; 3],
+    decay: f64,
+}
+
+impl BandShapers {
+    pub(super) fn new(rate: f64) -> Self {
+        let qs = [Q1, Q2, Q1, Q2];
+        let (first, second) = (HARMONIC_SPLIT_HZ[0], HARMONIC_SPLIT_HZ[1]);
+        let edges = [first, first, second, second, second, second];
+        let high = [false, true, false, true, false, true];
+        let mut filters = [Biquad::default(); 24];
+        for f in 0..6 {
+            for (stage, q) in qs.iter().enumerate() {
+                let b = &mut filters[4 * f + stage];
+                if high[f] {
+                    b.high_pass(edges[f], *q, rate);
+                } else {
+                    b.low_pass(edges[f], *q, rate);
+                }
+            }
+        }
+        Self {
+            filters,
+            envelope: [0.0; 3],
+            decay: (-1.0 / (HARMONIC_RELEASE_S * rate)).exp(),
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        for b in &mut self.filters {
+            b.reset();
+        }
+        self.envelope = [0.0; 3];
+    }
+
+    #[inline(always)]
+    fn run(&mut self, from: usize, x: f64) -> f64 {
+        let mut v = x;
+        for b in &mut self.filters[from..from + 4] {
+            v = b.next(v);
+        }
+        v
+    }
+
+    /// With a near-sine band held at a peak of 1, Chebyshev polynomials give pure harmonics.
+    #[inline(always)]
+    fn shape(&mut self, i: usize, band: f64) -> f64 {
+        self.envelope[i] = band.abs().max(self.envelope[i] * self.decay);
+        if self.envelope[i] < 1e-9 {
+            return 0.0;
+        }
+        let u = (band / self.envelope[i]).clamp(-1.0, 1.0);
+        let square = u * u;
+        self.envelope[i]
+            * (HARMONIC_2 * (2.0 * square - 1.0)
+                + HARMONIC_3 * u * (4.0 * square - 3.0)
+                + HARMONIC_4 * (8.0 * square * square - 8.0 * square + 1.0))
+    }
+
+    /// The overtones of the bass range of one sample (the range's own filters have already been applied).
+    #[inline(always)]
+    pub(super) fn next(&mut self, x: f64) -> f64 {
+        let mut low = self.run(0, x);
+        let rest = self.run(4, x);
+        low = self.run(8, low) + self.run(12, low);
+        let mid = self.run(16, rest);
+        let high = self.run(20, rest);
+        let mut sum = self.shape(0, low);
+        sum += self.shape(1, mid);
+        sum + self.shape(2, high)
+    }
+}
+
 /// The running effects for one stereo stream.
 ///
 /// Per channel: high-pass at the start frequency (2nd order) → low-pass at 0.2 of the sample rate (at most
@@ -44,7 +124,6 @@ pub struct EffectsChain {
     pub(super) rate: f64,
     pub(super) smoothing: f64,
     pub(super) span: usize,
-    pub(super) harmonic_decay: f64,
     pub(super) pre: f32,
     /// What the bass share of the turn-down is given back as, at the end of the chain.
     pub(super) makeup: f64,
@@ -56,8 +135,12 @@ pub struct EffectsChain {
     pub(super) harmonic_keep_a: Biquad,
     pub(super) harmonic_keep_b: Biquad,
     pub(super) harmonic_top: Biquad,
-    pub(super) harmonic_envelope: f64,
+    pub(super) shapers: BandShapers,
     pub(super) harmonic_wet: f32,
+    /// The music is held back by `HARMONIC_HOLD_S`: the last frames of each channel, oldest at `held_at`.
+    pub(super) held_l: Vec<f32>,
+    pub(super) held_r: Vec<f32>,
+    pub(super) held_at: usize,
     pub(super) eased: LookAheadGain,
     pub(super) music_l: Vec<f64>,
     pub(super) music_r: Vec<f64>,
@@ -87,7 +170,6 @@ impl EffectsChain {
             rate,
             smoothing: 1.0 - (-1.0 / (ENVELOPE_S * rate)).exp(),
             span,
-            harmonic_decay: (-1.0 / (HARMONIC_RELEASE_S * rate)).exp(),
             pre: 1.0,
             makeup: 1.0,
             left: Channel {
@@ -104,8 +186,11 @@ impl EffectsChain {
             harmonic_keep_a: Biquad::default(),
             harmonic_keep_b: Biquad::default(),
             harmonic_top: Biquad::default(),
-            harmonic_envelope: 0.0,
+            shapers: BandShapers::new(rate),
             harmonic_wet: 0.0,
+            held_l: vec![0.0; (HARMONIC_HOLD_S * rate).round() as usize],
+            held_r: vec![0.0; (HARMONIC_HOLD_S * rate).round() as usize],
+            held_at: 0,
             eased: LookAheadGain::new(span, 1.0 - (-1.0 / (BASS_RELEASE_S * rate)).exp()),
             music_l: zero.clone(),
             music_r: zero.clone(),
@@ -192,7 +277,10 @@ impl EffectsChain {
         self.harmonic_keep_a.reset();
         self.harmonic_keep_b.reset();
         self.harmonic_top.reset();
-        self.harmonic_envelope = 0.0;
+        self.shapers.reset();
+        self.held_l.fill(0.0);
+        self.held_r.fill(0.0);
+        self.held_at = 0;
         self.eased.reset();
         self.at = 0;
         self.music = 0.0;
@@ -263,16 +351,7 @@ impl EffectsChain {
         let band = self
             .harmonic_high_b
             .next(self.harmonic_high_a.next(self.harmonic_low.next(mono)));
-        self.harmonic_envelope = band.abs().max(self.harmonic_envelope * self.harmonic_decay);
-        let mut shaped = 0.0;
-        if self.harmonic_envelope >= 1e-9 {
-            let u = (band / self.harmonic_envelope).clamp(-1.0, 1.0);
-            let square = u * u;
-            shaped = self.harmonic_envelope
-                * (HARMONIC_2 * (2.0 * square - 1.0)
-                    + HARMONIC_3 * u * (4.0 * square - 3.0)
-                    + HARMONIC_4 * (8.0 * square * square - 8.0 * square + 1.0));
-        }
+        let shaped = self.shapers.next(band);
         self.harmonic_top
             .next(self.harmonic_keep_b.next(self.harmonic_keep_a.next(shaped)))
     }
@@ -302,8 +381,18 @@ impl EffectsChain {
             lifting,
             harmonics,
         };
-        let a = Self::make(&mut self.left, *l, frame);
-        let b = Self::make(&mut self.right, *r, frame);
+        // The music, the exciter and the bass share one clock: the music is held back (see `HARMONIC_HOLD_S`); the
+        // overtones come from the song as it is now.
+        let (mut held_l, mut held_r) = (*l, *r);
+        if !self.held_l.is_empty() {
+            held_l = self.held_l[self.held_at];
+            held_r = self.held_r[self.held_at];
+            self.held_l[self.held_at] = *l;
+            self.held_r[self.held_at] = *r;
+            self.held_at = (self.held_at + 1) % self.held_l.len();
+        }
+        let a = Self::make(&mut self.left, held_l, frame);
+        let b = Self::make(&mut self.right, held_r, frame);
         // Only what the effects add can be eased off (the music itself is left alone), and the most of it
         // that still fits under the ceiling is the room this frame has. The exciter's air counts too.
         let mut room = 1.0f64;

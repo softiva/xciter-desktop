@@ -19,9 +19,10 @@ const LOOK_AHEAD_S: f64 = 0.005;
 /// The profiles a clip can be rendered with.
 const NAMED: [&str; 3] = ["gentle", "signature", "bold"];
 
-/// How many frames the output lags the input.
+/// How many frames the output lags the input: the two look-aheads, and the time the music is held for the bass.
 fn latency(rate: f64) -> usize {
     2 * (LOOK_AHEAD_S * rate).round() as usize
+        + (xciter_sound::dsp::HARMONIC_HOLD_S * rate).round() as usize
 }
 
 /// Runs stereo frames through the effects, the equalizer and the output stage, in the player's order, and lines the result up

@@ -75,7 +75,8 @@ pub const BASS_BAND_DEFAULT_HZ: f32 = 40.0;
 /// Where the bass harmonics start unless chosen otherwise, in Hz.
 pub const BASS_AIR_DEFAULT_HZ: f32 = 100.0;
 /// Level of the harmonics against their band at full slider, as in the phone apps. With no bell they are all the bass there is.
-pub(super) const HARMONIC_MAX: f32 = 2.4;
+/// It was 2.4 until 2026-12-09: the three narrow bands add 0.2 dB less than one wide band did at the same setting.
+pub(super) const HARMONIC_MAX: f32 = 2.455;
 pub(super) const HARMONIC_2: f64 = 0.6;
 pub(super) const HARMONIC_3: f64 = 0.45;
 pub(super) const HARMONIC_4: f64 = 0.25;
@@ -87,6 +88,15 @@ pub(super) const BASS_HEADROOM: f32 = 0.4;
 pub(super) const BASS_CEILING: f64 = KNEE as f64;
 pub(super) const BASS_RELEASE_S: f64 = 0.150;
 pub(super) const BASS_LOOK_AHEAD_S: f64 = 0.005;
+/// Virtual bass makes its overtones in three narrow bands, split at these frequencies, so two bass notes sounding
+/// together (a kick over a bass line) make fewer tones that are not in the music: on two overlapping notes 37 % of what
+/// it added was such tones, against 73 % from one wide band (2026-12-09).
+pub(super) const HARMONIC_SPLIT_HZ: [f64; 2] = [52.0, 68.0];
+/// Narrow bands answer later (the overtones arrive about 60 ms behind the music, against 25 ms from one wide band), so the
+/// music is held back this long and the two meet as they did before.
+pub const HARMONIC_HOLD_S: f64 = 0.035;
+/// How far the sound lags the song, before the final limiter: the bass look-ahead and the hold.
+pub const EFFECTS_LATENCY_S: f64 = BASS_LOOK_AHEAD_S + HARMONIC_HOLD_S;
 /// Q of a second-order Butterworth section. Deliberately the rounded 0.7071 the filters were tuned with,
 /// not exactly 1/sqrt(2): the exact value would change the output (see the golden tests).
 #[expect(
