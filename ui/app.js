@@ -1056,11 +1056,11 @@ renderSound = keepsScroll(renderSound); renderSettings = keepsScroll(renderSetti
 // The words and places of the steps are in this one table; their order, and when the tour shows, are decided in the core (tour.rs).
 
 /** The id of the news in this release. Change it, and NEWS, when a release has something to tell; leave NEWS empty when it has not. Each id is shown once. */
-const NEWS_ID = '2026-12-b';
+const NEWS_ID = '2026-12-c';
 /** What's new in this release, 2 to 4 items: a short title and a line. */
 const NEWS = [
-  ['Cleaner bass', 'Virtual bass is gentler now and works the same way as in the phone apps, so it stays clear on small and car speakers. Your music is no longer turned down for it.'],
-  ['Original sound', 'The switch that plays the song untouched has a new name. It was called Audiophile.'],
+  ['Smoother bass', 'Virtual bass is clearer when a kick drum and a bass note play together. Your settings are kept.'],
+  ['Matches the phones', 'The computer app and the Xciter phone apps now make the same bass, so your music sounds the same on each.'],
 ];
 const newsId = () => (NEWS.length ? NEWS_ID : '');
 
