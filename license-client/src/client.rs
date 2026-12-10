@@ -272,7 +272,7 @@ impl License {
 
     /// A typed key: the server checks it and gives this computer a place, or says all four are taken.
     pub fn activate(&self, typed: &str) -> Outcome {
-        let key = full_key(typed);
+        let key = full_key(typed, self.product);
         match self.call("/activate", self.body(&key)) {
             Reply::Ok(value) => {
                 let shown = value["key"]
@@ -298,7 +298,7 @@ impl License {
     /// list comes back to try again; without it, this computer's own key is used and the answer is its new state.
     pub fn remove(&self, typed: Option<&str>, target: &str) -> Outcome {
         let own = lock(&self.saved).key.clone();
-        let key = typed.map(full_key).or(own.clone());
+        let key = typed.map(|t| full_key(t, self.product)).or(own.clone());
         let Some(key) = key else {
             return Outcome::Failed {
                 message: "There is no license key on this computer.".into(),
