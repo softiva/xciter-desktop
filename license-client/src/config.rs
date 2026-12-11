@@ -29,6 +29,8 @@ pub const DEVICE_LIMIT: u32 = 4;
 /// How long after a good check-in the next one is due while the app stays open.
 pub(super) const CHECK_EVERY_SECONDS: u64 = 3600;
 pub(super) const KEY_PREFIX: &str = "XCIT";
+/// Xciter DSP's keys, which its own server issues and checks.
+pub(super) const DSP_KEY_PREFIX: &str = "XDSP";
 
 /// Where the license server is and the key that checks what it signs.
 #[derive(Clone)]

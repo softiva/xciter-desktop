@@ -27,20 +27,26 @@ pub fn key_complete(typed: &str) -> bool {
     tidy_key(typed).chars().count() == 24
 }
 
-/// The key with all but the last four characters hidden: XCIT-••••-••••-••••-AB12.
+/// The key with all but its start and its last four characters hidden: XCIT-••••-••••-••••-AB12.
 pub fn masked_key(key: &str) -> String {
     let tidy = tidy_key(key);
     if tidy.chars().count() != 24 {
         return key.to_string();
     }
-    format!("{KEY_PREFIX}-••••-••••-••••-{}", &tidy[20..])
+    let start: String = tidy.chars().take(4).collect();
+    let end: String = tidy.chars().skip(20).collect();
+    format!("{start}-••••-••••-••••-{end}")
 }
 
-/// A key typed without the XCIT start still reads as one.
-pub(super) fn full_key(typed: &str) -> String {
+/// A key typed without its start (XCIT, or XDSP for the DSP) still reads as one.
+pub(super) fn full_key(typed: &str, product: Product) -> String {
     let tidy = tidy_key(typed);
     if tidy.chars().count() == 19 {
-        format!("{KEY_PREFIX}-{tidy}")
+        let start = match product {
+            Product::Player => KEY_PREFIX,
+            Product::Dsp => DSP_KEY_PREFIX,
+        };
+        format!("{start}-{tidy}")
     } else {
         tidy
     }

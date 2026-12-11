@@ -207,9 +207,23 @@ fn keys_are_tidied_as_they_are_typed() {
     assert_eq!(masked_key(KEY), "XCIT-••••-••••-••••-PQRS");
     assert_eq!(masked_key("XCIT-AB"), "XCIT-AB");
     assert_eq!(
-        full_key("abcdefghjkmnpqrs"),
+        full_key("abcdefghjkmnpqrs", Product::Player),
         KEY,
         "a key typed without XCIT still reads as one"
+    );
+    assert_eq!(
+        full_key("abcdefghjkmnpqrs", Product::Dsp),
+        "XDSP-ABCD-EFGH-JKMN-PQRS",
+        "the DSP's own keys start XDSP"
+    );
+    assert_eq!(
+        full_key("XCIT-ABCD-EFGH-JKMN-PQRS", Product::Dsp),
+        KEY,
+        "a whole key is sent as typed, for the server to refuse by name"
+    );
+    assert_eq!(
+        masked_key("XDSP-ABCD-EFGH-JKMN-PQRS"),
+        "XDSP-••••-••••-••••-PQRS"
     );
 }
 
