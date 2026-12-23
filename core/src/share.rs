@@ -7,7 +7,7 @@
 //! Pairing (protocol 2) is `POST /pair/start` then `POST /pair/finish`: the device first commits to a secret nonce, the computer answers
 //! with its own, and only then does the device reveal its nonce. The code both people see is made from the certificate and both nonces,
 //! so nobody in the middle can choose nonces that make the two codes agree (the device's is fixed before the computer's is known).
-use crate::library::Track;
+use crate::library::{Playlist, Track};
 use crate::sync::lock;
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use rand::RngCore;
@@ -191,6 +191,8 @@ struct Shared {
     fingerprint: String,
     identity: Mutex<Identity>,
     songs: Mutex<HashMap<String, (Track, PathBuf)>>,
+    /// The playlists as paired devices see them: their songs by the ids the songs are served under.
+    playlists: Mutex<Vec<Playlist>>,
     waiting: Mutex<HashMap<String, Sender<bool>>>,
     pairing: Mutex<PairSlot>,
     on_request: Box<dyn Fn(PairRequest) + Send + Sync>,
@@ -297,6 +299,7 @@ impl Share {
             enabled: AtomicBool::new(enabled),
             allowed: AtomicBool::new(allowed),
             port: AtomicU16::new(port),
+            playlists: Mutex::new(Vec::new()),
             library_version: AtomicU64::new(0),
             mdns: Mutex::new(None),
         });
@@ -421,24 +424,39 @@ impl Share {
         }
     }
 
-    /// Replaces the songs offered to paired devices, and tells them the library changed.
-    pub fn set_library(&self, songs: &[Track]) {
-        let digest = Sha256::digest(serde_json::to_vec(songs).unwrap_or_default());
-        let version = u64::from_be_bytes(digest[..8].try_into().unwrap_or([0; 8]));
-        let map = songs
+    /// Replaces the songs and playlists offered to paired devices, and tells them the library changed.
+    /// A playlist entry that is not one of these songs, such as a song from a third device, is left out.
+    pub fn set_library(&self, songs: &[Track], playlists: &[Playlist]) {
+        let map: HashMap<String, (Track, PathBuf)> = songs
             .iter()
-            .map(|t| {
-                (
-                    sha(t.id.as_bytes())[..32].to_string(),
-                    (t.clone(), PathBuf::from(&t.id)),
-                )
+            .map(|t| (served_id(&t.id), (t.clone(), PathBuf::from(&t.id))))
+            .collect();
+        let lists: Vec<Playlist> = playlists
+            .iter()
+            .map(|list| Playlist {
+                id: list.id.clone(),
+                name: list.name.clone(),
+                songs: list
+                    .songs
+                    .iter()
+                    .map(|song| served_id(song))
+                    .filter(|id| map.contains_key(id))
+                    .collect(),
             })
             .collect();
+        let digest = Sha256::digest(serde_json::to_vec(&(songs, &lists)).unwrap_or_default());
+        let version = u64::from_be_bytes(digest[..8].try_into().unwrap_or([0; 8]));
         *lock(&self.shared.songs) = map;
+        *lock(&self.shared.playlists) = lists;
         self.shared
             .library_version
             .store(version, Ordering::Relaxed);
     }
+}
+
+/// The id a song is offered under: it says nothing about where the file is.
+fn served_id(song: &str) -> String {
+    sha(song.as_bytes())[..32].to_string()
 }
 
 type Tls = StreamOwned<ServerConnection, TcpStream>;
@@ -565,6 +583,9 @@ fn serve(tcp: TcpStream, shared: Arc<Shared>, config: Arc<ServerConfig>) -> std:
     if method == "GET" && path == "/library" {
         return serve_library(&mut tls, &shared);
     }
+    if method == "GET" && path == "/playlists" {
+        return serve_playlists(&mut tls, &shared);
+    }
     if method == "GET" {
         if let Some(id) = path.strip_prefix("/file/") {
             return serve_file(&mut tls, &shared, id);
@@ -602,6 +623,11 @@ fn serve_library(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
         "application/json",
         serde_json::to_vec(&songs)?.as_slice(),
     )
+}
+
+fn serve_playlists(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
+    let body = serde_json::to_vec(&*lock(&shared.playlists))?;
+    respond(tls, "200 OK", "application/json", &body)
 }
 
 fn serve_file(tls: &mut Tls, shared: &Shared, id: &str) -> std::io::Result<()> {
@@ -751,6 +777,7 @@ mod tests {
             enabled: AtomicBool::new(true),
             allowed: AtomicBool::new(true),
             port: AtomicU16::new(0),
+            playlists: Mutex::new(Vec::new()),
             library_version: AtomicU64::new(0),
             mdns: Mutex::new(None),
         }
