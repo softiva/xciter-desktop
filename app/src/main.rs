@@ -59,7 +59,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     if let Some(share) = &share {
-        share.set_library(&created.library.songs);
+        share.set_library(&created.library.songs, &created.library.playlists());
     }
     // Finding other devices: songs from paired ones join the library, and the window is told when anything changes.
     let handle_for_devices = app.handle().clone();

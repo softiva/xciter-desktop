@@ -1,4 +1,5 @@
 use super::*;
+use crate::library::Playlist;
 use crate::share::{PairRequest, Share};
 use std::sync::mpsc::channel;
 use std::time::Instant;
@@ -40,21 +41,29 @@ fn setup(name: &str) -> Pair {
         let _ = lock(&asked).send(request);
     })
     .expect("share");
-    host.set_library(&[Track {
-        id: music.to_string_lossy().to_string(),
-        title: "Song One".into(),
-        artist: "Somebody".into(),
-        album: "An album".into(),
-        album_artist: "Somebody".into(),
-        track_number: 3,
-        disc_number: 1,
-        duration: 12.5,
-        kind: "MP3".into(),
-        sample_rate: 44100,
-        gain: ReplayGain::default(),
-        folder: String::new(),
-        added: 0,
-    }]);
+    host.set_library(
+        &[Track {
+            id: music.to_string_lossy().to_string(),
+            title: "Song One".into(),
+            artist: "Somebody".into(),
+            album: "An album".into(),
+            album_artist: "Somebody".into(),
+            track_number: 3,
+            disc_number: 1,
+            duration: 12.5,
+            kind: "MP3".into(),
+            sample_rate: 44100,
+            gain: ReplayGain::default(),
+            folder: String::new(),
+            added: 0,
+        }],
+        &[Playlist {
+            id: "road".into(),
+            name: "Road".into(),
+            // The second entry is a song this computer does not share.
+            songs: vec![music.to_string_lossy().to_string(), "r:other:1".into()],
+        }],
+    );
     let remote = Remote::new(
         temp(&format!("{name}-client")),
         "client-id".into(),
@@ -156,6 +165,27 @@ fn a_declined_pairing_says_so_and_pairs_nothing() {
     });
     assert!(message.contains("didn't allow"), "{message}");
     assert!(p.remote.view()["paired"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn a_paired_device_reads_the_playlists_by_the_served_song_ids() {
+    let p = setup("playlists");
+    p.remote.pair(&p.host_id);
+    let request = p
+        .requests
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the host is asked");
+    p.host.respond(&request.id, true);
+    let tracks = wait("the library", || {
+        Some(p.remote.tracks()).filter(|t| !t.is_empty())
+    });
+    let body = p.remote.get(&p.host_id, "/playlists").expect("playlists");
+    let lists: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let served = tracks[0].id.rsplit(':').next().unwrap();
+    assert_eq!(
+        lists,
+        serde_json::json!([{ "id": "road", "name": "Road", "songs": [served] }])
+    );
 }
 
 #[test]

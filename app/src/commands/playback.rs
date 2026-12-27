@@ -1,5 +1,6 @@
 //! Playing: the queue, transport and the meter.
 
+use crate::commands::library::share_library;
 use crate::{player, App};
 use std::collections::HashMap;
 use tauri::State;
@@ -29,9 +30,7 @@ pub fn folders(app: State<App>) -> Vec<String> {
 pub fn refresh_library(app: State<App>) -> Vec<Track> {
     let mut p = player(&app);
     p.library.refresh();
-    if let Some(share) = &app.share {
-        share.set_library(&p.library.songs);
-    }
+    share_library(&app, &p.library);
     p.everything()
 }
 #[tauri::command]

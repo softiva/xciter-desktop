@@ -4,7 +4,7 @@ use crate::error::CommandError;
 use crate::{player, App};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
-use xciter_core::library::{self, Playlist, Track};
+use xciter_core::library::{self, Library, Playlist, Track};
 use xciter_core::remote;
 use xciter_core::sync::lock;
 
@@ -14,27 +14,47 @@ pub fn playlists(app: State<App>) -> Vec<Playlist> {
 }
 #[tauri::command]
 pub fn create_playlist(app: State<App>, name: String) -> String {
-    player(&app).library.create_playlist(&name)
+    let mut p = player(&app);
+    let id = p.library.create_playlist(&name);
+    share_library(&app, &p.library);
+    id
 }
 #[tauri::command]
 pub fn delete_playlist(app: State<App>, id: String) {
-    player(&app).library.delete_playlist(&id);
+    let mut p = player(&app);
+    p.library.delete_playlist(&id);
+    share_library(&app, &p.library);
 }
 #[tauri::command]
 pub fn rename_playlist(app: State<App>, id: String, name: String) {
-    player(&app).library.rename_playlist(&id, &name);
+    let mut p = player(&app);
+    p.library.rename_playlist(&id, &name);
+    share_library(&app, &p.library);
 }
 #[tauri::command]
 pub fn add_to_playlist(app: State<App>, id: String, song: String) {
-    player(&app).library.add_to_playlist(&id, &song);
+    let mut p = player(&app);
+    p.library.add_to_playlist(&id, &song);
+    share_library(&app, &p.library);
 }
 #[tauri::command]
 pub fn remove_from_playlist(app: State<App>, id: String, song: String) {
-    player(&app).library.remove_from_playlist(&id, &song);
+    let mut p = player(&app);
+    p.library.remove_from_playlist(&id, &song);
+    share_library(&app, &p.library);
 }
 #[tauri::command]
 pub fn move_in_playlist(app: State<App>, id: String, from: usize, to: usize) {
-    player(&app).library.move_in_playlist(&id, from, to);
+    let mut p = player(&app);
+    p.library.move_in_playlist(&id, from, to);
+    share_library(&app, &p.library);
+}
+
+/// Paired devices are told of every change to what they can see.
+pub(crate) fn share_library(app: &App, library: &Library) {
+    if let Some(share) = &app.share {
+        share.set_library(&library.songs, &library.playlists());
+    }
 }
 
 /// Reading a large collection takes a while, so it never runs on the window's own thread.
@@ -59,9 +79,7 @@ pub async fn add_folder(
     let mut p = player(&app);
     p.library.add_folder(folder);
     p.library.refresh();
-    if let Some(share) = &app.share {
-        share.set_library(&p.library.songs);
-    }
+    share_library(&app, &p.library);
     Ok(p.everything())
 }
 
@@ -73,9 +91,7 @@ pub async fn remove_folder(
     let mut p = player(&app);
     p.library.remove_folder(&folder);
     p.library.refresh();
-    if let Some(share) = &app.share {
-        share.set_library(&p.library.songs);
-    }
+    share_library(&app, &p.library);
     Ok(p.everything())
 }
 
