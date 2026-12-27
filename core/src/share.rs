@@ -337,6 +337,11 @@ impl Share {
     }
 
     fn advertise(&self) {
+        // Unit tests are given the address, and are not announced: a dozen announcers starting on one computer answer each other with
+        // thousands of multicast packets a second, and connections to 127.0.0.1 are lost while that lasts.
+        if cfg!(test) {
+            return;
+        }
         let shared = &self.shared;
         if lock(&shared.mdns).is_some() {
             return;
