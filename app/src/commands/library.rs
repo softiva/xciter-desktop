@@ -44,9 +44,9 @@ pub fn remove_from_playlist(app: State<App>, id: String, song: String) {
     share_library(&app, &p.library);
 }
 #[tauri::command]
-pub fn move_in_playlist(app: State<App>, id: String, from: usize, to: usize) {
+pub fn move_in_playlist(app: State<App>, id: String, song: String, place_of: String) {
     let mut p = player(&app);
-    p.library.move_in_playlist(&id, from, to);
+    p.library.move_in_playlist(&id, &song, &place_of);
     share_library(&app, &p.library);
 }
 

@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -94,6 +95,9 @@ pub struct Track {
     /// When the file appeared, in seconds since 1970.
     #[serde(default)]
     pub added: u64,
+    /// The file's size in bytes; 0 when it is not known (another device's song, from an older app).
+    #[serde(default)]
+    pub size: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -128,6 +132,16 @@ pub struct Library {
     /// Every song in the folders, sorted by title.
     pub songs: Vec<Track>,
     by_id: HashMap<String, usize>,
+}
+
+/// Writes a file so that it is either the old one or the new one, also when the app or the computer stops halfway.
+fn write_whole(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension("part");
+    let mut file = fs::File::create(&part)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&part, path)
 }
 
 fn is_audio(path: &Path) -> bool {
@@ -220,6 +234,7 @@ fn read(path: &Path) -> Track {
         gain: ReplayGain::default(),
         folder,
         added: 0,
+        size: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
     };
     if let Ok(tagged) = lofty::read_from_path(path) {
         let properties = tagged.properties();
@@ -266,10 +281,15 @@ impl Library {
     /// The library saved in `dir` (folders and playlists); it has no songs until `refresh` reads the folders.
     pub fn new(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
-        let saved = fs::read(dir.join("library.json"))
-            .ok()
-            .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default();
+        let path = dir.join("library.json");
+        let saved = match fs::read(&path) {
+            Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|_| {
+                // Set aside, not overwritten: the playlists in it may still be saved by hand.
+                let _ = fs::rename(&path, dir.join("library.unreadable.json"));
+                Saved::default()
+            }),
+            Err(_) => Saved::default(),
+        };
         Self {
             dir,
             saved,
@@ -280,7 +300,7 @@ impl Library {
 
     fn save(&self) {
         if let Ok(data) = serde_json::to_vec_pretty(&self.saved) {
-            let _ = fs::write(self.dir.join("library.json"), data);
+            let _ = write_whole(&self.dir.join("library.json"), &data);
         }
     }
     /// The music folders.
@@ -346,6 +366,7 @@ impl Library {
                     _ => self::read(path),
                 };
                 track.added = added;
+                track.size = meta.len();
                 Some((
                     id,
                     Cached {
@@ -428,16 +449,19 @@ impl Library {
             self.save();
         }
     }
-    /// Moves a song within a playlist.
-    pub fn move_in_playlist(&mut self, id: &str, from: usize, to: usize) {
-        let available = &self.by_id;
+    /// Moves a song within a playlist to where another of its songs is. They are named, not counted: a playlist also holds songs that
+    /// are not shown now (an unplugged drive, a paired computer that is off), and those stay in it.
+    pub fn move_in_playlist(&mut self, id: &str, song: &str, place_of: &str) {
         if let Some(list) = self.saved.playlists.iter_mut().find(|p| p.id == id) {
-            list.songs.retain(|song| available.contains_key(song));
-            if from >= list.songs.len() || to >= list.songs.len() || from == to {
+            let at = |wanted: &str| list.songs.iter().position(|s| s == wanted);
+            let (Some(from), Some(to)) = (at(song), at(place_of)) else {
+                return;
+            };
+            if from == to {
                 return;
             }
-            let song = list.songs.remove(from);
-            list.songs.insert(to, song);
+            let moved = list.songs.remove(from);
+            list.songs.insert(to, moved);
             self.save();
         }
     }
@@ -584,6 +608,78 @@ pub(crate) mod tests {
         let folder = path.parent().expect("a folder").join("album.wav");
         fs::create_dir_all(&folder).expect("a folder named like a song");
         assert!(track_from_file(&folder).is_none());
+    }
+
+    /// A library with a playlist of these songs. Only `here` is a file that was found.
+    fn library_with(name: &str, songs: &[&str]) -> (Library, String) {
+        let file = tone_file(&format!("{name}.wav"));
+        let folder = file.parent().expect("a folder").to_path_buf();
+        let mut library = Library::new(folder.join("data"));
+        library.add_folder(folder.to_string_lossy().to_string());
+        library.refresh();
+        let list = library.create_playlist("Road");
+        library.add_to_playlist(&list, &file.to_string_lossy());
+        for song in songs {
+            library.add_to_playlist(&list, song);
+        }
+        (library, list)
+    }
+
+    #[test]
+    fn moving_a_song_keeps_the_songs_that_are_not_here_now() {
+        let (mut library, list) = library_with(
+            "move",
+            &["/unplugged/a.mp3", "r:other:1", "/unplugged/b.mp3"],
+        );
+        let here = library.songs[0].id.clone();
+        library.move_in_playlist(&list, "r:other:1", &here);
+        assert_eq!(
+            library.playlists()[0].songs,
+            ["r:other:1", &here, "/unplugged/a.mp3", "/unplugged/b.mp3"]
+        );
+        library.move_in_playlist(&list, &here, "/unplugged/b.mp3");
+        assert_eq!(
+            library.playlists()[0].songs,
+            ["r:other:1", "/unplugged/a.mp3", "/unplugged/b.mp3", &here]
+        );
+        library.move_in_playlist(&list, "not in it", &here);
+        assert_eq!(library.playlists()[0].songs.len(), 4);
+    }
+
+    #[test]
+    fn a_song_knows_its_size_also_when_an_older_app_read_it() {
+        let (mut library, _) = library_with("size", &[]);
+        let real = fs::metadata(&library.songs[0].id).expect("the file").len();
+        assert_eq!(library.songs[0].size, real);
+        // What an older app saved about its songs has no size in the song itself.
+        let cache = library.dir.join("songs.json");
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&cache).expect("a cache")).expect("json");
+        for song in saved.as_object_mut().expect("songs").values_mut() {
+            song["track"]
+                .as_object_mut()
+                .expect("a song")
+                .remove("size");
+        }
+        fs::write(&cache, saved.to_string()).expect("write");
+        library.refresh();
+        assert_eq!(library.songs[0].size, real);
+    }
+
+    #[test]
+    fn playlists_that_cannot_be_read_are_set_aside() {
+        let (library, _) = library_with("broken", &[]);
+        let dir = library.dir.clone();
+        assert!(!dir.join("library.part").exists(), "nothing is left over");
+        assert_eq!(Library::new(dir.clone()).playlists().len(), 1);
+        fs::write(dir.join("library.json"), b"{ \"folders\": [").expect("write");
+        let mut again = Library::new(dir.clone());
+        assert!(again.playlists().is_empty());
+        again.create_playlist("New");
+        assert_eq!(
+            fs::read(dir.join("library.unreadable.json")).expect("the old file"),
+            b"{ \"folders\": ["
+        );
     }
 
     #[test]
