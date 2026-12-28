@@ -108,6 +108,8 @@ pub(super) struct SongInfo {
     #[serde(default)]
     pub(super) sample_rate: f64,
     #[serde(default)]
+    pub(super) size: u64,
+    #[serde(default)]
     pub(super) ext: String,
     #[serde(default)]
     pub(super) gain: GainInfo,

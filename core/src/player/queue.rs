@@ -184,6 +184,7 @@ mod tests {
             gain: ReplayGain::default(),
             folder: String::new(),
             added: 0,
+            size: 0,
         }
     }
 

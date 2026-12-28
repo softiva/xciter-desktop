@@ -39,6 +39,7 @@ fn track(id: &str) -> Track {
         },
         folder: "/music/Album".into(),
         added: 1_700_000_000,
+        size: 5_000_000,
     }
 }
 

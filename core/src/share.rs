@@ -31,6 +31,8 @@ const SERVICE: &str = "_xciter._tcp.local.";
 const PREFERRED_PORT: u16 = 47921;
 /// The pairing protocol this app speaks (`docs/pairing-protocol.md` in the phone apps' repository).
 pub(crate) const PAIRING_PROTOCOL: u64 = 2;
+/// What `/playlists` holds: 2 keeps the songs whose files cannot be found now. A device removes the songs that left a playlist only from 2 on.
+const PLAYLISTS: u64 = 2;
 /// How long a started pairing waits for the device to reveal its nonce.
 const REVEAL_WINDOW: Duration = Duration::from_secs(30);
 /// The least time between two pairing starts, so a guess at the code cannot be repeated quickly.
@@ -430,7 +432,8 @@ impl Share {
     }
 
     /// Replaces the songs and playlists offered to paired devices, and tells them the library changed.
-    /// A playlist entry that is not one of these songs, such as a song from a third device, is left out.
+    /// A playlist keeps this computer's own songs even when their files cannot be found now, such as on an unplugged drive: an entry that is
+    /// not in the library means that, and a song that is no entry was taken out. A song from a third device is left out.
     pub fn set_library(&self, songs: &[Track], playlists: &[Playlist]) {
         let map: HashMap<String, (Track, PathBuf)> = songs
             .iter()
@@ -444,8 +447,8 @@ impl Share {
                 songs: list
                     .songs
                     .iter()
+                    .filter(|song| !crate::remote::is_remote(song))
                     .map(|song| served_id(song))
-                    .filter(|id| map.contains_key(id))
                     .collect(),
             })
             .collect();
@@ -460,7 +463,7 @@ impl Share {
 }
 
 /// The id a song is offered under: it says nothing about where the file is.
-fn served_id(song: &str) -> String {
+pub(crate) fn served_id(song: &str) -> String {
     sha(song.as_bytes())[..32].to_string()
 }
 
@@ -606,7 +609,7 @@ fn serve_info(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
     let id = lock(&shared.identity).host_id.clone();
     let library_version = shared.library_version.load(Ordering::Relaxed);
     // `pairing` tells a device which pairing this computer speaks before it starts one; older computer apps say nothing.
-    let info = json!({ "id": id, "name": shared.name, "version": 1, "pairing": PAIRING_PROTOCOL, "libraryVersion": library_version });
+    let info = json!({ "id": id, "name": shared.name, "version": 1, "pairing": PAIRING_PROTOCOL, "playlists": PLAYLISTS, "libraryVersion": library_version });
     respond(
         tls,
         "200 OK",
@@ -618,7 +621,7 @@ fn serve_info(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
 fn serve_library(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
     let songs: Vec<_> = lock(&shared.songs).iter().map(|(id, (t, _))| json!({
         "id": id, "title": t.title, "artist": t.artist, "album": t.album, "albumArtist": t.album_artist,
-        "trackNumber": t.track_number, "discNumber": t.disc_number, "duration": t.duration, "kind": t.kind, "sampleRate": t.sample_rate,
+        "trackNumber": t.track_number, "discNumber": t.disc_number, "duration": t.duration, "kind": t.kind, "sampleRate": t.sample_rate, "size": t.size,
         "ext": Path::new(&t.id).extension().and_then(|e| e.to_str()).unwrap_or(""),
         "gain": { "trackGain": t.gain.track_gain, "albumGain": t.gain.album_gain, "trackPeak": t.gain.track_peak, "albumPeak": t.gain.album_peak },
     })).collect();
@@ -640,8 +643,23 @@ fn serve_file(tls: &mut Tls, shared: &Shared, id: &str) -> std::io::Result<()> {
     let Some(file) = found else {
         return respond(tls, "404 Not Found", "text/plain", b"no such song");
     };
-    let mut opened = File::open(file)?;
-    write!(tls, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", opened.metadata()?.len())?;
+    // Said in so many words: without an answer the device could not tell this from a lost connection.
+    let (mut opened, length) =
+        match File::open(file).and_then(|f| f.metadata().map(|m| (f, m.len()))) {
+            Ok(found) => found,
+            Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {
+                return respond(tls, "404 Not Found", "text/plain", b"the file is gone")
+            }
+            Err(_) => {
+                return respond(
+                    tls,
+                    "500 Internal Server Error",
+                    "text/plain",
+                    b"the file cannot be read",
+                )
+            }
+        };
+    write!(tls, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")?;
     std::io::copy(&mut opened, tls)?;
     tls.flush()
 }

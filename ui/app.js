@@ -380,7 +380,7 @@ function renderPlaylists() {
     if (tracks.length) {
       results.innerHTML = `<div class="list">${tracks.map((t, i) => songRow(t, tracks, i, { plain: true, remove: true, reorder: true })).join('')}</div>`;
       wireRows(results, tracks);
-      results.querySelectorAll('[data-move]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); const [from, to] = b.dataset.move.split(',').map(Number); await api('move_in_playlist', { id: open.id, from, to }); await loadPlaylists(); again(); });
+      results.querySelectorAll('[data-move]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); const [from, to] = b.dataset.move.split(',').map(Number); await api('move_in_playlist', { id: open.id, song: tracks[from].id, placeOf: tracks[to].id }); await loadPlaylists(); again(); });
       results.querySelectorAll('[data-remove]').forEach((b) => b.onclick = async (e) => { e.stopPropagation(); await api('remove_from_playlist', { id: open.id, song: b.dataset.remove }); await loadPlaylists(); again(); });
     } else results.innerHTML = '<div class="empty">This playlist is empty. Use the ... beside any song in Library to add it.</div>';
   } else if (ui.playlists.length || smart.length) {

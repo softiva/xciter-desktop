@@ -110,6 +110,7 @@ impl Remote {
                     },
                     folder: format!("r:{id}"),
                     added: 0,
+                    size: s.size,
                 }
             })
             .collect();

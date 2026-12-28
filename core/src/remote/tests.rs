@@ -1,6 +1,6 @@
 use super::*;
 use crate::library::Playlist;
-use crate::share::{PairRequest, Share};
+use crate::share::{served_id, PairRequest, Share};
 use std::sync::mpsc::channel;
 use std::time::Instant;
 
@@ -56,12 +56,17 @@ fn setup(name: &str) -> Pair {
             gain: ReplayGain::default(),
             folder: String::new(),
             added: 0,
+            size: 41,
         }],
         &[Playlist {
             id: "road".into(),
             name: "Road".into(),
-            // The second entry is a song this computer does not share.
-            songs: vec![music.to_string_lossy().to_string(), "r:other:1".into()],
+            // The second entry is a third device's song, and the third one's file cannot be found now.
+            songs: vec![
+                music.to_string_lossy().to_string(),
+                "r:other:1".into(),
+                "/unplugged/gone.mp3".into(),
+            ],
         }],
     );
     let remote = Remote::new(
@@ -182,10 +187,40 @@ fn a_paired_device_reads_the_playlists_by_the_served_song_ids() {
     let body = p.remote.get(&p.host_id, "/playlists").expect("playlists");
     let lists: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let served = tracks[0].id.rsplit(':').next().unwrap();
+    // The missing song is still an entry, so a device can tell it from one that was taken out. The third device's song is not.
+    let missing = served_id("/unplugged/gone.mp3");
     assert_eq!(
         lists,
-        serde_json::json!([{ "id": "road", "name": "Road", "songs": [served] }])
+        serde_json::json!([{ "id": "road", "name": "Road", "songs": [served, missing] }])
     );
+    let info = p.remote.get(&p.host_id, "/info").expect("info");
+    let info: serde_json::Value = serde_json::from_slice(&info).unwrap();
+    assert_eq!(info["playlists"], 2);
+}
+
+#[test]
+fn a_song_is_sent_with_its_size_and_a_missing_file_is_said_to_be_missing() {
+    let p = setup("missing-file");
+    p.remote.pair(&p.host_id);
+    let request = p
+        .requests
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the host is asked");
+    p.host.respond(&request.id, true);
+    let tracks = wait("the library", || {
+        Some(p.remote.tracks()).filter(|t| !t.is_empty())
+    });
+    assert_eq!(tracks[0].size, fs::metadata(&p.music).unwrap().len());
+    let served = tracks[0].id.rsplit(':').next().unwrap();
+    let path = format!("/file/{served}");
+    assert!(p.remote.get(&p.host_id, &path).is_ok());
+    fs::remove_file(&p.music).unwrap();
+    match p.remote.get(&p.host_id, &path) {
+        Err(RemoteError::Request(why)) => {
+            assert!(matches!(*why, ureq::Error::Status(404, _)), "{why:?}")
+        }
+        other => panic!("expected 404, got {other:?}"),
+    }
 }
 
 #[test]

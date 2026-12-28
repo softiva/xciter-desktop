@@ -30,6 +30,7 @@
       "id": "a",
       "kind": "flac",
       "sample_rate": 44100,
+      "size": 5000000,
       "title": "Song",
       "track_number": 3
     },
@@ -60,6 +61,7 @@
         "id": "b",
         "kind": "flac",
         "sample_rate": 44100,
+        "size": 5000000,
         "title": "Song",
         "track_number": 3
       }
