@@ -57,6 +57,7 @@ fn setup(name: &str) -> Pair {
             folder: String::new(),
             added: 0,
             size: 41,
+            details: Default::default(),
         }],
         &[Playlist {
             id: "road".into(),

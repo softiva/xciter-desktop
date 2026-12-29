@@ -185,6 +185,7 @@ mod tests {
             folder: String::new(),
             added: 0,
             size: 0,
+            details: Default::default(),
         }
     }
 

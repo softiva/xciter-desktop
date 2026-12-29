@@ -1,4 +1,5 @@
 //! The music folders you add, read in place: nothing is copied or moved.
+use crate::song_details::{FileTags, SongDetails};
 use base64::Engine as _;
 use lofty::prelude::*;
 use lofty::tag::ItemKey;
@@ -98,6 +99,9 @@ pub struct Track {
     /// The file's size in bytes; 0 when it is not known (another device's song, from an older app).
     #[serde(default)]
     pub size: u64,
+    /// Its genres, composers and year.
+    #[serde(default, skip_serializing_if = "SongDetails::is_empty")]
+    pub details: SongDetails,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -116,6 +120,18 @@ struct Cached {
     track: Track,
     size: u64,
     modified: u64,
+    /// Which `READING` read it; 0 for the apps before there was one.
+    #[serde(default)]
+    reading: u32,
+}
+
+/// Goes up when more is read from a file than before, so that songs read by an older app are read once more. 1: genres, composers, year.
+const READING: u32 = 1;
+
+impl Cached {
+    fn is_of(&self, size: u64, modified: u64) -> bool {
+        self.reading == READING && self.size == size && self.modified == modified
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -235,12 +251,14 @@ fn read(path: &Path) -> Track {
         folder,
         added: 0,
         size: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        details: SongDetails::default(),
     };
-    if let Ok(tagged) = lofty::read_from_path(path) {
-        let properties = tagged.properties();
+    if let Ok(file) = FileTags::read(path) {
+        let properties = file.tagged.properties();
         track.duration = properties.duration().as_secs_f64();
         track.sample_rate = properties.sample_rate().unwrap_or(0);
-        if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+        track.details = SongDetails::of(&file);
+        if let Some(tag) = file.tag() {
             let clean = |value: Option<std::borrow::Cow<str>>, fallback: &str| {
                 value
                     .map(|v| v.trim().to_string())
@@ -360,9 +378,7 @@ impl Library {
                     .map(|d| d.as_secs())
                     .unwrap_or(modified);
                 let mut track = match cache.get(&id) {
-                    Some(known) if known.size == meta.len() && known.modified == modified => {
-                        known.track.clone()
-                    }
+                    Some(known) if known.is_of(meta.len(), modified) => known.track.clone(),
                     _ => self::read(path),
                 };
                 track.added = added;
@@ -373,6 +389,7 @@ impl Library {
                         track,
                         size: meta.len(),
                         modified,
+                        reading: READING,
                     },
                 ))
             })
@@ -664,6 +681,86 @@ pub(crate) mod tests {
         fs::write(&cache, saved.to_string()).expect("write");
         library.refresh();
         assert_eq!(library.songs[0].size, real);
+    }
+
+    /// A tone with an ID3 tag in it, as other programs write one into a WAV.
+    fn tagged_file(name: &str, frames: &[(&str, &str)]) -> PathBuf {
+        let path = tone_file(name);
+        let mut tag = Vec::new();
+        for (id, text) in frames {
+            tag.extend_from_slice(id.as_bytes());
+            tag.extend_from_slice(&(text.len() as u32 + 1).to_be_bytes());
+            tag.extend_from_slice(&[0, 0, 3]); // no flags, UTF-8
+            tag.extend_from_slice(text.as_bytes());
+        }
+        let mut chunk = b"ID3\x04\0\0\0\0".to_vec();
+        chunk.extend_from_slice(&[(tag.len() >> 7) as u8, (tag.len() & 0x7f) as u8]);
+        chunk.extend_from_slice(&tag);
+        chunk.resize(chunk.len().next_multiple_of(2), 0);
+        let mut wav = fs::read(&path).expect("the tone");
+        wav.extend_from_slice(b"id3 ");
+        wav.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&chunk);
+        let size = (wav.len() as u32 - 8).to_le_bytes();
+        wav[4..8].copy_from_slice(&size);
+        fs::write(&path, wav).expect("a file");
+        path
+    }
+
+    #[test]
+    fn genres_composers_and_the_year_come_from_the_file() {
+        let path = tagged_file(
+            "details.wav",
+            &[
+                ("TCON", "(4)Eurodisco\0(Live); jazz"),
+                ("TCOM", "Bach, J.S.\0Pärt"),
+                ("TDRC", "1964-05-01"),
+            ],
+        );
+        let details = track_from_file(&path).expect("a song").details;
+        assert_eq!(details.genres, ["Eurodisco", "(Live)", "jazz"]);
+        assert_eq!(details.composers, ["Bach, J.S.", "Pärt"]);
+        assert_eq!(details.year, 1964);
+        let none = track_from_file(&tone_file("plain.wav")).expect("a song");
+        assert!(none.details.is_empty());
+    }
+
+    #[test]
+    fn songs_an_older_app_read_are_read_once_more_and_then_never_again() {
+        let path = tagged_file("once.wav", &[("TCON", "Jazz")]);
+        let folder = path.parent().expect("a folder").to_path_buf();
+        let mut library = Library::new(folder.join("data"));
+        library.add_folder(folder.to_string_lossy().to_string());
+        library.refresh();
+        let list = library.create_playlist("Road");
+        library.add_to_playlist(&list, &path.to_string_lossy());
+
+        let cache = library.dir.join("songs.json");
+        let change = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut saved: serde_json::Value =
+                serde_json::from_slice(&fs::read(&cache).expect("a cache")).expect("json");
+            for song in saved.as_object_mut().expect("songs").values_mut() {
+                change(song);
+            }
+            fs::write(&cache, saved.to_string()).expect("write");
+        };
+        // As an older app left it.
+        change(&|song| {
+            song.as_object_mut().expect("a song").remove("reading");
+            song["track"]
+                .as_object_mut()
+                .expect("a song")
+                .remove("details");
+        });
+        library.refresh();
+        assert_eq!(library.songs[0].details.genres, ["Jazz"]);
+        assert_eq!(library.songs[0].id, path.to_string_lossy());
+        assert_eq!(library.playlists()[0].songs, [path.to_string_lossy()]);
+
+        // A word that is only in the saved list stays: the file was not read again.
+        change(&|song| song["track"]["details"]["genres"] = serde_json::json!(["Saved"]));
+        library.refresh();
+        assert_eq!(library.songs[0].details.genres, ["Saved"]);
     }
 
     #[test]

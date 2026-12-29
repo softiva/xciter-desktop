@@ -8,5 +8,6 @@ pub mod now_playing;
 pub mod player;
 pub mod remote;
 pub mod share;
+pub mod song_details;
 pub mod sync;
 pub mod tour;
