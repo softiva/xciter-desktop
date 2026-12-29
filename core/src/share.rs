@@ -618,13 +618,27 @@ fn serve_info(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
     )
 }
 
-fn serve_library(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
-    let songs: Vec<_> = lock(&shared.songs).iter().map(|(id, (t, _))| json!({
+/// A song as paired devices read it. `genres`, `composers` and `year` are there only when the file says them; older devices pass over them.
+fn song_json(id: &str, t: &Track) -> serde_json::Value {
+    let mut song = json!({
         "id": id, "title": t.title, "artist": t.artist, "album": t.album, "albumArtist": t.album_artist,
         "trackNumber": t.track_number, "discNumber": t.disc_number, "duration": t.duration, "kind": t.kind, "sampleRate": t.sample_rate, "size": t.size,
         "ext": Path::new(&t.id).extension().and_then(|e| e.to_str()).unwrap_or(""),
         "gain": { "trackGain": t.gain.track_gain, "albumGain": t.gain.album_gain, "trackPeak": t.gain.track_peak, "albumPeak": t.gain.album_peak },
-    })).collect();
+    });
+    if let (Some(song), Ok(serde_json::Value::Object(details))) =
+        (song.as_object_mut(), serde_json::to_value(&t.details))
+    {
+        song.extend(details);
+    }
+    song
+}
+
+fn serve_library(tls: &mut Tls, shared: &Shared) -> std::io::Result<()> {
+    let songs: Vec<_> = lock(&shared.songs)
+        .iter()
+        .map(|(id, (t, _))| song_json(id, t))
+        .collect();
     respond(
         tls,
         "200 OK",
@@ -1057,6 +1071,28 @@ mod tests {
         assert!(!is_paired(&shared, &bearer("wrong-token")));
         assert!(!is_paired(&shared, &bearer("")));
         assert!(!is_paired(&shared, &HashMap::new()));
+    }
+
+    #[test]
+    fn a_song_is_sent_with_its_details_only_when_it_has_some() {
+        let file = crate::library::tests::tone_file("sent.wav");
+        let mut song = crate::library::track_from_file(&file).expect("a song");
+        let plain = song_json("1", &song);
+        for name in ["genres", "composers", "year"] {
+            assert!(plain.get(name).is_none(), "{name} is left out");
+        }
+        song.details = crate::song_details::SongDetails {
+            genres: vec!["Jazz".into(), "Blues".into()],
+            composers: vec!["Bach, J.S.".into()],
+            year: 1964,
+        };
+        let mut sent = song_json("1", &song);
+        assert_eq!(sent["genres"], json!(["Jazz", "Blues"]));
+        assert_eq!(sent["composers"], json!(["Bach, J.S."]));
+        assert_eq!(sent["year"], json!(1964));
+        let names = sent.as_object_mut().expect("a song");
+        names.retain(|name, _| !["genres", "composers", "year"].contains(&name.as_str()));
+        assert_eq!(sent, plain, "nothing else is different");
     }
 
     #[test]

@@ -6091,6 +6091,7 @@ dependencies = [
  "base64 0.22.1",
  "cpal",
  "gethostname",
+ "icu_normalizer",
  "image",
  "lofty",
  "mdns-sd",
